@@ -22,6 +22,7 @@ include_once __DIR__ . '/common.php';
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 use Buckaroo\PrestaShop\Src\Service\CartOrderLock;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -375,10 +376,11 @@ class Buckaroo3ApplygiftcardModuleFrontController extends BuckarooCommonControll
 
     private function redirectWithError(string $msg): void
     {
-        Tools::redirect($this->context->link->getPageLink('order', null, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]));
+        Tools::redirect($this->context->link->getPageLink(
+            'order',
+            null,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, $msg)
+        ));
     }
 }

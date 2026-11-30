@@ -2,6 +2,11 @@
 
 All notable changes to the Buckaroo PrestaShop module are documented in this file.
 
+## Unreleased
+
+### Improved
+- BTI-1723 Improved handling of checkout error messages.
+
 ## v5.4.0
 
 ### Added

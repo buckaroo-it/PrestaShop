@@ -23,6 +23,7 @@ use Buckaroo\PrestaShop\Src\Service\BuckarooFeeCalculator;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
 use Buckaroo\PrestaShop\Src\Service\CartOrderLock;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPayment;
 use Buckaroo\PrestaShop\Src\Service\PaidCartGuard;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
@@ -801,11 +802,12 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             'Your payment was unsuccessful. Please try again or choose another payment method.'
         );
 
-        $redirectUrl = $this->context->link->getPageLink('order', null, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]);
+        $redirectUrl = $this->context->link->getPageLink(
+            'order',
+            null,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, (string) $msg)
+        );
 
         Tools::redirect($redirectUrl);
     }
@@ -873,11 +875,12 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         }
 
         // Back to PrestaShop checkout payment step with an error message
-        $redirectUrl = $this->context->link->getPageLink('order', null, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]);
+        $redirectUrl = $this->context->link->getPageLink(
+            'order',
+            null,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, (string) $msg)
+        );
 
         Tools::redirect($redirectUrl);
     }
@@ -1019,11 +1022,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
     private function redirectToCheckoutStep(int $step, ?string $message = null): void
     {
         if ($message !== null) {
-            $params = [
-                'step' => $step,
-                'buckaroo_error_msg' => urlencode($message),
-                'buckaroo_error' => 1,
-            ];
+            $params = ['step' => $step] + CheckoutErrorNotice::forQuery($this->context->cookie, $message);
             $url = $this->context->link->getPageLink('order', null, null, $params);
             Tools::redirect($url);
         }
