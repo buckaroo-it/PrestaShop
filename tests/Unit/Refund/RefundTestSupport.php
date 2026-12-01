@@ -62,6 +62,14 @@ if (!class_exists('Order')) {
                 $this->id = (int) $id;
             }
         }
+
+        public static function getByCartId($cartId)
+        {
+            $order = new self();
+            $order->id_cart = (int) $cartId;
+
+            return $order;
+        }
     }
 }
 

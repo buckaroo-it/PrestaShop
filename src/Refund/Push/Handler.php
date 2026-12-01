@@ -18,6 +18,7 @@
 namespace Buckaroo\PrestaShop\Src\Refund\Push;
 
 use Buckaroo\PrestaShop\Src\Entity\BkRefundRequest;
+use Buckaroo\PrestaShop\Src\Push\PushPayload;
 use Buckaroo\PrestaShop\Src\Refund\Payment\Service as PaymentService;
 use Buckaroo\PrestaShop\Src\Refund\Settings;
 use Buckaroo\PrestaShop\Src\Refund\StatusService;
@@ -35,6 +36,11 @@ class Handler
      * @var Request
      */
     protected $request;
+
+    /**
+     * @var PushPayload|null
+     */
+    protected $payload;
 
     /**
      * @var EntityManager
@@ -62,8 +68,12 @@ class Handler
         $this->statusService = $statusService;
     }
 
-    public function handle()
+    /**
+     * @param PushPayload|null $payload the validated push; read from the request when null
+     */
+    public function handle(?PushPayload $payload = null)
     {
+        $this->payload = $payload;
         $order = $this->getOrder();
         if ($order === null) {
             throw new \Exception('Cannot determine order');
@@ -112,7 +122,7 @@ class Handler
             $this->paymentService->create(
                 $order,
                 $this->getRefundKey(),
-                $this->request->get('brq_transaction_method'),
+                $this->getPushValue('brq_transaction_method'),
                 (-1) * $this->getRefundAmount()
             );
         }
@@ -127,7 +137,7 @@ class Handler
      */
     private function getRefundAmount(): float
     {
-        $amount = $this->request->get('brq_amount_credit');
+        $amount = $this->getPushValue('brq_amount_credit');
 
         if (!is_scalar($amount) || (float) $amount == (float) 0) {
             throw new \Exception('Invalid refund amount');
@@ -145,7 +155,7 @@ class Handler
      */
     private function getRefundKey()
     {
-        $refundKey = $this->request->get('brq_transactions');
+        $refundKey = $this->getPushValue('brq_transactions');
         if (!is_string($refundKey)) {
             throw new \Exception('Invalid value for `brq_transactions`');
         }
@@ -162,14 +172,14 @@ class Handler
      */
     private function createRefundRequest(int $orderId)
     {
-        $paymentKey = $this->request->get('brq_relatedtransaction_refund');
+        $paymentKey = $this->getPushValue('brq_relatedtransaction_refund');
 
         if (!is_string($paymentKey)) {
             throw new \Exception('Invalid value for `brq_relatedtransaction_refund`');
         }
 
         $refundRequest = new BkRefundRequest();
-        $refundRequest->setData(['pushes' => [$this->request->request->all()]]);
+        $refundRequest->setData(['pushes' => [$this->getPushFields()]]);
         $refundRequest->setAmount($this->getRefundAmount());
         $refundRequest->setStatus(
             $this->refundIsSuccessful() ? BkRefundRequest::STATUS_SUCCESS : BkRefundRequest::STATUS_FAILED
@@ -194,7 +204,7 @@ class Handler
      */
     private function updateRefundRequest(BkRefundRequest $refundRequest)
     {
-        $refundRequest->setData(['pushes' => [$this->request->request->all()]]);
+        $refundRequest->setData(['pushes' => [$this->getPushFields()]]);
         $refundRequest->setStatus(
             $this->refundIsSuccessful() ? BkRefundRequest::STATUS_SUCCESS : BkRefundRequest::STATUS_FAILED
         );
@@ -205,7 +215,7 @@ class Handler
 
     public function refundIsSuccessful(): bool
     {
-        return $this->request->request->get('brq_statuscode') === ResponseStatus::BUCKAROO_STATUSCODE_SUCCESS;
+        return $this->getPushValue('brq_statuscode') === ResponseStatus::BUCKAROO_STATUSCODE_SUCCESS;
     }
 
     /**
@@ -215,7 +225,7 @@ class Handler
      */
     private function getRefundRequest()
     {
-        $refundKey = $this->request->get('brq_transactions');
+        $refundKey = $this->getPushValue('brq_transactions');
 
         if (!is_string($refundKey)) {
             return null;
@@ -253,7 +263,7 @@ class Handler
      */
     private function getCartId()
     {
-        $invoiceNumber = $this->request->get('brq_invoicenumber');
+        $invoiceNumber = $this->getPushValue('brq_invoicenumber');
 
         if (!is_string($invoiceNumber)) {
             return null;
@@ -265,5 +275,25 @@ class Handler
         }
 
         return (int) $parts[1];
+    }
+
+    /**
+     * @return mixed|null
+     */
+    private function getPushValue(string $key)
+    {
+        if ($this->payload !== null) {
+            return $this->payload->get($key);
+        }
+
+        return $this->request->get($key);
+    }
+
+    /**
+     * @return array<string,mixed>
+     */
+    private function getPushFields(): array
+    {
+        return $this->payload !== null ? $this->payload->all() : $this->request->request->all();
     }
 }
