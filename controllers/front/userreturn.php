@@ -19,6 +19,7 @@ include_once __DIR__ . '/../../api/corelogger.php';
 include_once __DIR__ . '/common.php';
 
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
 
 if (!defined('_PS_VERSION_')) {
@@ -386,18 +387,18 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
     private function redirectToCheckoutError(string $msg): void
     {
-        try {
-            $this->context->cookie->__set('buckaroo_error_msg', $msg);
-            $this->context->cookie->write();
-        } catch (Throwable $e) {
-            // Continue with query-string fallback.
+        if ($this->withoutSession) {
+            // The cookie cannot be written in this request: pass the message on to the
+            // same-site request, which stores it. No cart id: no cart is restored there.
+            $this->redirectWithState(0, ReturnStateSigner::OUTCOME_FAILURE, $msg);
         }
 
-        Tools::redirect($this->context->link->getPageLink('order', true, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]));
+        Tools::redirect($this->context->link->getPageLink(
+            'order',
+            true,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, $msg)
+        ));
         exit;
     }
 

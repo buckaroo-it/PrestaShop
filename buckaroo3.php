@@ -48,6 +48,7 @@ use Buckaroo\PrestaShop\Src\Service\BuckarooFeeCalculator;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooIdinService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\DeferredOrderConfirmation;
 use Buckaroo\PrestaShop\Src\Service\PaymentLabelResolver;
 use Buckaroo\PrestaShop\Src\Service\PriceFormatter;
@@ -1054,8 +1055,13 @@ class Buckaroo3 extends PaymentModule
             $this->ensureBuckarooJsLoaded();
         }
 
-        if (Tools::getValue('controller') === 'order' && Tools::getValue('buckaroo_error')) {
-            $msg = urldecode((string) Tools::getValue('buckaroo_error_msg'));
+        $errorCode = (string) Tools::getValue(CheckoutErrorNotice::QUERY_PARAMETER);
+        if (Tools::getValue('controller') === 'order' && $errorCode !== '') {
+            $msg = CheckoutErrorNotice::resolve(
+                $this->context->cookie,
+                $errorCode,
+                $this->l('Your payment was unsuccessful. Please try again or choose another payment method.')
+            );
             Media::addJsDef(['buckaroo_error_msg' => $msg]);
 
             $this->context->controller->registerJavascript(

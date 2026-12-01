@@ -420,3 +420,57 @@ if (!class_exists('\Doctrine\ORM\EntityRepository')) {
     }
     ');
 }
+
+// ---- Minimal PrestaShop Cookie stub ----
+// In-memory field store with the core's magic accessors. Like the core class it
+// rejects values containing its field separators, and write() silently does
+// nothing after disallowWriting().
+if (!class_exists('Cookie')) {
+    class Cookie
+    {
+        /** @var bool */
+        private $allowWriting = true;
+
+        /** @var int */
+        public $writes = 0;
+
+        /** @var array<string, string> */
+        private $content = [];
+
+        public function __get($key)
+        {
+            return $this->content[$key] ?? false;
+        }
+
+        public function __set($key, $value)
+        {
+            if (preg_match('/¤|\|/', $key . $value)) {
+                throw new Exception('Forbidden chars in cookie');
+            }
+            $this->content[$key] = (string) $value;
+        }
+
+        public function __isset($key)
+        {
+            return isset($this->content[$key]);
+        }
+
+        public function __unset($key)
+        {
+            unset($this->content[$key]);
+        }
+
+        public function disallowWriting()
+        {
+            $this->allowWriting = false;
+        }
+
+        public function write()
+        {
+            if (!$this->allowWriting) {
+                return;
+            }
+            ++$this->writes;
+        }
+    }
+}
