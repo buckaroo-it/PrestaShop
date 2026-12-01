@@ -1056,7 +1056,7 @@ class Buckaroo3 extends PaymentModule
         }
 
         $errorCode = (string) Tools::getValue(CheckoutErrorNotice::QUERY_PARAMETER);
-        if (Tools::getValue('controller') === 'order' && $errorCode !== '' && $this->context->cookie) {
+        if (Tools::getValue('controller') === 'order' && $errorCode !== '') {
             $msg = CheckoutErrorNotice::resolve(
                 $this->context->cookie,
                 $errorCode,
