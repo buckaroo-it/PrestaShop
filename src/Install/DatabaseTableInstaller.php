@@ -33,7 +33,8 @@ final class DatabaseTableInstaller implements InstallerInterface
             }
         }
 
-        return true;
+        // bk_refund_request is kept on uninstall: bring a table of an earlier version up to date.
+        return (new PushIdempotencyMigrator())->migrate();
     }
 
     /**
@@ -48,13 +49,13 @@ final class DatabaseTableInstaller implements InstallerInterface
 				`order_id`        INT(11) NOT NULL,
 				`amount`          DOUBLE PRECISION NOT NULL,
 				`status`          VARCHAR(255) NOT NULL,
-				`refund_key`      VARCHAR(255) NOT NULL,
+				`refund_key`      VARCHAR(255) NULL,
 				`payment_key`     VARCHAR(255) NOT NULL,
 				`payload`         LONGTEXT NOT NULL,
                 `data`            LONGTEXT NOT NULL,
                 `created_at`      TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
 				INDEX order_id_index (order_id),
-                INDEX key_index (refund_key)
+                UNIQUE KEY refund_key_unique (refund_key(191))
 			) DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = ' . _MYSQL_ENGINE_;
 
         $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'bk_payment_methods` (
@@ -164,6 +165,8 @@ final class DatabaseTableInstaller implements InstallerInterface
 			) DEFAULT CHARACTER SET utf8mb4 COLLATE `utf8mb4_unicode_ci` ENGINE = ' . _MYSQL_ENGINE_;
 
         $sql[] = \Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository::createTableSql();
+
+        $sql[] = \Buckaroo\PrestaShop\Src\Push\PushClaimRepository::createTableSql();
 
         return $sql;
     }

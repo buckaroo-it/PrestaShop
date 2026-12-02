@@ -8,6 +8,7 @@ All notable changes to the Buckaroo PrestaShop module are documented in this fil
 - Log level setting under Settings > Logging (Error, Warning, Info, Debug; default Warning) (#269). The Buckaroo logs only contain entries at or above the chosen level. New installations and upgraded shops start at Warning (upgrade script 5.5.0).
 
 ### Improved
+- BTI-1720 Each push notification changes an order once, also when Buckaroo sends it again or when it arrives together with the customer return (new table `bk_push_claim`). Order state changes follow fixed rules: the customer return only completes an order that is awaiting payment, a cancelled or failed order is only set to paid by a successful payment push, and refund pushes only change orders that were paid. Refund push notifications are sent to the module's push URL; refund pushes of earlier refunds that still reach the customer return page are handled as refunds there and never complete an order. A failed refund push no longer changes the order, and a refund is booked as a negative payment once. Refund records have a unique transaction key; the 5.5.0 upgrade merges existing duplicate refund records first.
 - Routine push, return and request flow entries ("Request start", "Response start", "Return start", "Parse response", validation results, redirects) and full response object dumps are logged at Debug. Errors stay at Error, payment status changes and order creation stay at Info, and a rejected push or response signature is logged as a Warning.
 
 ### Fixed

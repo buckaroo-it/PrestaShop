@@ -24,7 +24,7 @@ if (!defined('_PS_VERSION_')) {
 }
 
 /**
- * @ORM\Table(indexes={@ORM\Index(name="order_id_index", columns={"order_id"}), @ORM\Index(name="key_index", columns={"refund_key"})})
+ * @ORM\Table(indexes={@ORM\Index(name="order_id_index", columns={"order_id"})}, uniqueConstraints={@ORM\UniqueConstraint(name="refund_key_unique", columns={"refund_key"})})
  *
  * @ORM\Entity()
  */
@@ -66,9 +66,11 @@ class BkRefundRequest
     private $orderId;
 
     /**
-     * @var string
+     * Unique per refund transaction; null when Buckaroo returned no key (a rejected request).
      *
-     * @ORM\Column(name="refund_key", type="string")
+     * @var string|null
+     *
+     * @ORM\Column(name="refund_key", type="string", nullable=true)
      */
     private $key;
 
@@ -151,9 +153,9 @@ class BkRefundRequest
         return $this;
     }
 
-    public function setKey(string $key): self
+    public function setKey(?string $key): self
     {
-        $this->key = $key;
+        $this->key = ($key === null || $key === '') ? null : $key;
 
         return $this;
     }
@@ -198,7 +200,7 @@ class BkRefundRequest
 
     public function getKey(): string
     {
-        return $this->key;
+        return (string) $this->key;
     }
 
     public function getCreatedAt(): \DateTime
