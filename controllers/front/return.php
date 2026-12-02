@@ -88,7 +88,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 $response->status = BuckarooAbstract::BUCKAROO_CANCELED;
             }
 
-            $actionCode = Tools::strtolower((string) Tools::getValue('brq_actioncode'));
+            $actionCode = Tools::strtolower((string) $response->getPushValue('brq_actioncode'));
             if (in_array($actionCode, ['cancelreservation', 'extendreservation'], true)
                 && $this->handleReservationPush($response, $actionCode)
             ) {
@@ -409,7 +409,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
      */
     private function handleReservationPush($response, string $actionCode): bool
     {
-        $reservationKey = (string) Tools::getValue('brq_originalreservation_datarequest_key');
+        $reservationKey = (string) $response->getPushValue('brq_originalreservation_datarequest_key');
         if ($reservationKey === '') {
             return false;
         }
@@ -463,7 +463,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
             if ($this->hasService('buckaroo.refund.push.handler')) {
                 // Preferred path: use the Symfony service so refunds are tracked
                 $refundPushHandler = $this->getService('buckaroo.refund.push.handler');
-                $refundPushHandler->handle();
+                $refundPushHandler->handle($response->getPushPayload());
 
                 if ($order instanceof Order && $this->hasService('buckaroo.refund.order.message')) {
                     $messageRepo = $this->getService('buckaroo.refund.order.message');
@@ -487,7 +487,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 return;
             }
 
-            $amountCredit = (float) Tools::getValue('brq_amount_credit', 0);
+            $amountCredit = (float) $response->getPushValue('brq_amount_credit');
             if ($amountCredit <= 0) {
                 $this->logger->logError('Refund push fallback: invalid or missing brq_amount_credit');
 
@@ -525,8 +525,8 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
 
             // Optionally create a negative payment when configured
             if (Configuration::get(Buckaroo\PrestaShop\Src\Refund\Settings::LABEL_REFUND_CREATE_NEGATIVE_PAYMENT)) {
-                $refundKey = (string) Tools::getValue('brq_transactions', '');
-                $method = (string) Tools::getValue('brq_transaction_method', '');
+                $refundKey = (string) $response->getPushValue('brq_transactions');
+                $method = (string) $response->getPushValue('brq_transaction_method');
 
                 if ($refundKey !== '' && $method !== '') {
                     $payment = new OrderPayment();

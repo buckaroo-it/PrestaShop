@@ -18,6 +18,8 @@ require_once dirname(__FILE__) . '/idin/idinresponse.php';
 require_once dirname(__FILE__) . '/responsedefault.php';
 require_once _PS_ROOT_DIR_ . '/modules/buckaroo3/vendor/autoload.php';
 
+use Buckaroo\PrestaShop\Src\Push\PushPayload;
+
 if (!defined('_PS_VERSION_')) {
     exit;
 }
@@ -26,10 +28,11 @@ class ResponseFactory
 {
     /**
      * @param Buckaroo\Transaction\Response\TransactionResponse|null $transactionResponse
+     * @param PushPayload|null $payload the push or return to read; the current request when null
      *
      * @return Response
      */
-    final public static function getResponse($transactionResponse = null)
+    final public static function getResponse($transactionResponse = null, ?PushPayload $payload = null)
     {
         $paymentmethod = null;
 
@@ -41,15 +44,14 @@ class ResponseFactory
             } elseif (!empty($data['ServiceCode'])) {
                 $paymentmethod = $data['ServiceCode'];
             }
-        } elseif (Tools::isSubmit('brq_payment_method')) {
-            $paymentmethod = Tools::getValue('brq_payment_method');
-        } elseif (Tools::getValue('brq_primary_service')) {
-            $paymentmethod = Tools::getValue('brq_primary_service');
+        } else {
+            $payload = $payload ?? PushPayload::fromRequest();
+            $paymentmethod = $payload->get('brq_payment_method') ?: $payload->get('brq_primary_service');
         }
         if ($paymentmethod === 'IDIN') {
-            return new IdinResponse($transactionResponse);
+            return new IdinResponse($transactionResponse, null, $payload);
         }
 
-        return new ResponseDefault($transactionResponse);
+        return new ResponseDefault($transactionResponse, $payload);
     }
 }
