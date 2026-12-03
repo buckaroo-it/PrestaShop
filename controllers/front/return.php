@@ -93,7 +93,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 $response->status = BuckarooAbstract::BUCKAROO_CANCELED;
             }
 
-            $actionCode = Tools::strtolower((string) Tools::getValue('brq_actioncode'));
+            $actionCode = Tools::strtolower((string) $response->getPushValue('brq_actioncode'));
             if (in_array($actionCode, ['cancelreservation', 'extendreservation'], true)
                 && $this->handleReservationPush($response, $actionCode)
             ) {
@@ -482,7 +482,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
      */
     private function handleReservationPush($response, string $actionCode): bool
     {
-        $reservationKey = (string) Tools::getValue('brq_originalreservation_datarequest_key');
+        $reservationKey = (string) $response->getPushValue('brq_originalreservation_datarequest_key');
         if ($reservationKey === '') {
             return false;
         }

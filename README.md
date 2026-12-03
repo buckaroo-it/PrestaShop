@@ -79,6 +79,15 @@ Set each payment method to **Test** while you are trying things out, and to **Li
 
 Step-by-step instructions: [Configuring the PrestaShop module](https://docs.buckaroo.io/docs/prestashop-configuration)
 
+### Push messages
+
+The module accepts Buckaroo push messages in both formats you can choose under **Push settings** in Buckaroo Plaza:
+
+- **HTTP POST** (form fields, `brq_*`), signed with `brq_signature`.
+- **JSON**, signed with the HMAC `Authorization` header.
+
+Both formats are validated with your Secret key and handled the same way: payments, refunds, gift card partial payments, Klarna reservations and iDIN verifications.
+
 > [!IMPORTANT]
 > If you enable payment fees, check that surcharges are permitted for the methods you use. Under PSD2, surcharging is prohibited for certain consumer payment methods.
 

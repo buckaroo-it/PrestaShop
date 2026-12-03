@@ -106,9 +106,19 @@ if (!class_exists('Order')) {
             }
         }
 
+        /**
+         * The order a test set in $byCart, otherwise an order of the cart.
+         */
         public static function getByCartId($cartId)
         {
-            return self::$byCart;
+            if (self::$byCart !== null) {
+                return self::$byCart;
+            }
+
+            $order = new self();
+            $order->id_cart = (int) $cartId;
+
+            return $order;
         }
 
         public function getCurrentState()

@@ -6,12 +6,15 @@ namespace Buckaroo\PrestaShop\Tests\Unit\Refund;
 
 use Buckaroo\PrestaShop\Src\Entity\BkRefundRequest;
 use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
+use Buckaroo\PrestaShop\Src\Push\PushPayload;
 use Buckaroo\PrestaShop\Src\Refund\Push\Handler as PushHandler;
 use Buckaroo\PrestaShop\Src\Refund\Settings;
+use Buckaroo\PrestaShop\Tests\Unit\Push\JsonPushFixtures;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/RefundTestSupport.php';
 require_once __DIR__ . '/RefundResponseHandlerTest.php';
+require_once __DIR__ . '/../Push/JsonPushFixtures.php';
 
 class NoRefundRecordEntityManager extends RecordingEntityManager
 {
@@ -195,5 +198,34 @@ class RefundPushHandlerTest extends TestCase
         (new PushHandler(new NoRefundRecordEntityManager(), $payments, new SpyStatusService(), $this->transition()))->handle();
 
         $this->assertSame([], $payments->bookings);
+    }
+
+    /**
+     * The refund push handler reads the push it is given, so a JSON refund push
+     * is recorded like a form one (BTI-2093).
+     */
+    public function testJsonRefundPushIsRecorded(): void
+    {
+        \Configuration::$values = [Settings::LABEL_REFUND_CREATE_NEGATIVE_PAYMENT => '1'];
+        $_POST = [];
+        $this->orderIn(self::PAID);
+        $em = new NoRefundRecordEntityManager();
+        $payments = new SpyPaymentService();
+        $status = new SpyStatusService();
+        $payload = PushPayload::fromJson(JsonPushFixtures::refund(['Invoice' => 'GGADEYTRM_55']), '', '');
+
+        (new PushHandler($em, $payments, $status, $this->transition()))->handle($payload);
+
+        $this->assertCount(1, $em->persisted);
+        /** @var BkRefundRequest $refund */
+        $refund = $em->persisted[0];
+        $this->assertSame(326, $refund->getOrderId());
+        $this->assertSame(5.5, $refund->getAmount());
+        $this->assertSame('F6E5D4C3B2A1F6E5D4C3B2A1F6E5D4C3', $refund->getKey());
+        $this->assertSame('5340604668D74435AA344E1428ED1292', $refund->getPaymentKey());
+        $this->assertSame(BkRefundRequest::STATUS_SUCCESS, $refund->getStatus());
+        $this->assertSame(['pushes' => [$payload->all()]], $refund->getData());
+        $this->assertSame([['F6E5D4C3B2A1F6E5D4C3B2A1F6E5D4C3', 'ideal', -5.5]], $payments->bookings);
+        $this->assertTrue($status->refundedCalled);
     }
 }

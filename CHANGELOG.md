@@ -5,6 +5,7 @@ All notable changes to the Buckaroo PrestaShop module are documented in this fil
 ## Unreleased
 
 ### Added
+- Support for JSON push messages (#267). Pushes sent as JSON are validated with the HMAC Authorization header and handled like form pushes: payments, refunds, gift card partial payments, Klarna reservations and iDIN.
 - Log level setting under Settings > Logging (Error, Warning, Info, Debug; default Warning) (#269). The Buckaroo logs only contain entries at or above the chosen level. New installations and upgraded shops start at Warning (upgrade script 5.5.0).
 
 ### Improved

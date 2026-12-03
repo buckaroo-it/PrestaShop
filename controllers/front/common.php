@@ -801,7 +801,7 @@ class BuckarooCommonController extends ModuleFrontController
         if ($this->hasService('buckaroo.refund.push.handler')) {
             // Preferred path: use the Symfony service so refunds are tracked
             $refundPushHandler = $this->getService('buckaroo.refund.push.handler');
-            $refundPushHandler->handle();
+            $refundPushHandler->handle($response->getPushPayload());
 
             if ($this->hasService('buckaroo.refund.order.message')) {
                 $messageRepo = $this->getService('buckaroo.refund.order.message');
@@ -836,7 +836,7 @@ class BuckarooCommonController extends ModuleFrontController
             $history->addWithemail(false);
         }
 
-        $method = (string) Tools::getValue('brq_transaction_method', '');
+        $method = (string) $response->getPushValue('brq_transaction_method');
         if ($plan['book_payment'] && $method !== '') {
             // The back-office refund response may have booked it already.
             (new RefundPaymentService())->bookRefundOnce($order, $refundKey, $method, -1 * $amountCredit);
