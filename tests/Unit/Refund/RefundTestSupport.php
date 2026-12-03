@@ -15,15 +15,48 @@ declare(strict_types=1);
  * ever run inside a fuller environment, the real implementations win.
  */
 
-// ---- Symfony HttpFoundation Request (used by AbstractBuilder::getIp) ----
+// ---- Symfony HttpFoundation Request (AbstractBuilder::getIp, refund push handler) ----
+// get() reads the query string before the body, like Symfony.
 if (!class_exists('Symfony\\Component\\HttpFoundation\\Request')) {
     eval('
     namespace Symfony\\Component\\HttpFoundation;
+    class ParameterBag
+    {
+        private $values;
+
+        public function __construct(array $values)
+        {
+            $this->values = $values;
+        }
+
+        public function all()
+        {
+            return $this->values;
+        }
+
+        public function get($key, $default = null)
+        {
+            return array_key_exists($key, $this->values) ? $this->values[$key] : $default;
+        }
+    }
+
     class Request
     {
+        public $query;
+        public $request;
+
         public static function createFromGlobals()
         {
-            return new self();
+            $request = new self();
+            $request->query = new ParameterBag($_GET);
+            $request->request = new ParameterBag($_POST);
+
+            return $request;
+        }
+
+        public function get($key, $default = null)
+        {
+            return $this->query->get($key, $this->request->get($key, $default));
         }
 
         public function getClientIp()
@@ -55,20 +88,42 @@ if (!class_exists('Order')) {
         public $reference = 'GGADEYTRM';
         public $total_paid = 28.80;
         public $module = 'buckaroo3';
+        public $current_state = 2;
+
+        /** @var Order|null Order returned by getByCartId(). */
+        public static $byCart;
+
+        /** @var int|null State of orders the code under test loads itself. */
+        public static $loadedState;
 
         public function __construct($id = null)
         {
             if ($id !== null) {
                 $this->id = (int) $id;
             }
+            if (self::$loadedState !== null) {
+                $this->current_state = self::$loadedState;
+            }
         }
 
+        /**
+         * The order a test set in $byCart, otherwise an order of the cart.
+         */
         public static function getByCartId($cartId)
         {
+            if (self::$byCart !== null) {
+                return self::$byCart;
+            }
+
             $order = new self();
             $order->id_cart = (int) $cartId;
 
             return $order;
+        }
+
+        public function getCurrentState()
+        {
+            return $this->current_state;
         }
     }
 }

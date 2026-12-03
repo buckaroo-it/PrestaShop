@@ -59,7 +59,9 @@ abstract class AbstractBuilder
     }
 
     /**
-     * Get push url
+     * Refund pushes go to the push controller, where they are handled as refunds
+     * (BTI-1720). Pushes of refunds started before 5.5.0 still reach the customer
+     * return controller, which hands them to the same refund handling.
      *
      * @return string
      */
@@ -67,7 +69,7 @@ abstract class AbstractBuilder
     {
         $link = new \Link();
 
-        return $link->getModuleLink('buckaroo3', 'userreturn', [], true);
+        return $link->getModuleLink('buckaroo3', 'return', [], true);
     }
 
     /**

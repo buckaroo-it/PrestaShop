@@ -22,6 +22,8 @@ if (!defined('_PS_VERSION_')) {
  * 5.5.0 upgrade:
  * - Add the log level setting. Until now every Info entry was written; existing
  *   shops start at Warning, the default for new installations.
+ * - Add the push claim table and make the refund record key unique, after merging
+ *   duplicate refund records (BTI-1720).
  *
  * @param object $object Module instance
  *
@@ -30,9 +32,11 @@ if (!defined('_PS_VERSION_')) {
 function upgrade_module_5_5_0($object)
 {
     $levelKey = Buckaroo\PrestaShop\Src\Config\Config::BUCKAROO_LOG_LEVEL;
-    if (Buckaroo\PrestaShop\Src\Logs\LogLevel::normalize(Configuration::get($levelKey)) === null) {
-        return Configuration::updateValue($levelKey, Buckaroo\PrestaShop\Src\Logs\LogLevel::DEFAULT_LEVEL);
+    if (Buckaroo\PrestaShop\Src\Logs\LogLevel::normalize(Configuration::get($levelKey)) === null
+        && !Configuration::updateValue($levelKey, Buckaroo\PrestaShop\Src\Logs\LogLevel::DEFAULT_LEVEL)
+    ) {
+        return false;
     }
 
-    return true;
+    return (new Buckaroo\PrestaShop\Src\Install\PushIdempotencyMigrator())->migrate();
 }

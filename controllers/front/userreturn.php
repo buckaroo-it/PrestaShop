@@ -18,6 +18,7 @@ include_once __DIR__ . '/../../api/paymentmethods/responsefactory.php';
 include_once __DIR__ . '/../../api/corelogger.php';
 include_once __DIR__ . '/common.php';
 
+use Buckaroo\PrestaShop\Src\Push\CreditReply;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
@@ -119,6 +120,22 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
     private function handleReturn($response): void
     {
         if ($response->isValid()) {
+            // A refund reply never completes an order (BTI-1720). Refunds started before
+            // 5.5.0 still send their pushes here: handle them like the push controller does.
+            if (CreditReply::matches($response->brq_relatedtransaction_refund, $response->amount_credit)) {
+                $this->logger->logInfo('Credit reply on the customer return; no order completion', [
+                    'transaction' => $response->transactions,
+                    'statuscode' => $response->getStatusCodeValue(),
+                ]);
+                if ($response->brq_relatedtransaction_refund != null) {
+                    $refundOrderId = (int) Order::getIdByCartId((int) $response->getCartId());
+                    $this->handleRefundPush($refundOrderId > 0 ? new Order($refundOrderId) : null, $response);
+                } else {
+                    echo 'OK';
+                }
+                exit;
+            }
+
             $this->logger->logDebug('Payment request succeeded');
 
             if (!empty($response->payment_method)

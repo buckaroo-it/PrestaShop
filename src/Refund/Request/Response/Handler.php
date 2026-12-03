@@ -18,9 +18,12 @@
 namespace Buckaroo\PrestaShop\Src\Refund\Request\Response;
 
 use Buckaroo\PrestaShop\Src\Entity\BkRefundRequest;
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
+use Buckaroo\PrestaShop\Src\Push\PushInProgressException;
 use Buckaroo\PrestaShop\Src\Refund\Payment\Service as PaymentService;
 use Buckaroo\PrestaShop\Src\Refund\Settings;
 use Buckaroo\PrestaShop\Src\Refund\StatusService;
+use Buckaroo\PrestaShop\Src\Repository\RawRefundRequestRepository;
 use Buckaroo\Transaction\Response\TransactionResponse;
 use Doctrine\ORM\EntityManager;
 use PrestaShop\PrestaShop\Core\Domain\Order\Exception\OrderException;
@@ -46,14 +49,28 @@ class Handler
      */
     private $statusService;
 
+    /**
+     * @var RawRefundRequestRepository
+     */
+    private $refundRecords;
+
+    /**
+     * @var OrderStateTransition|null
+     */
+    private $transition;
+
     public function __construct(
         EntityManager $entityManager,
         PaymentService $paymentService,
-        StatusService $statusService
+        StatusService $statusService,
+        ?RawRefundRequestRepository $refundRecords = null,
+        ?OrderStateTransition $transition = null
     ) {
         $this->entityManager = $entityManager;
         $this->paymentService = $paymentService;
         $this->statusService = $statusService;
+        $this->refundRecords = $refundRecords ?? new RawRefundRequestRepository();
+        $this->transition = $transition;
     }
 
     public function parse(TransactionResponse $response, array $body, int $orderId)
@@ -67,35 +84,72 @@ class Handler
                 $message = $response->getSomeError();
             }
             if (strlen($message) == 0) {
-                $message = 'Cannot create refund, check Buckaroo plaza for details https://plaza.buckaroo.nl/Transaction/Transactions/Details?transactionKey=' . $response->getTransactionKey(); // phpcs: ignore Generic.Files.LineLength.TooLong
+                $message = 'Cannot create refund, check Buckaroo plaza for details https://plaza.buckaroo.nl/Transaction/Transactions/Details?transactionKey=' . $this->getRefundKey($response); // phpcs: ignore Generic.Files.LineLength.TooLong
             }
             throw new OrderException($message);
         }
 
-        $this->statusService->setRefunded($order);
+        // Same rule as the refund push: an order that was never paid keeps its state (BTI-1720).
+        $transition = $this->transition ?? OrderStateTransition::fromConfiguration();
+        if ($transition->allowsRefundUpdate((int) $order->getCurrentState())) {
+            $this->statusService->setRefunded($order);
+        }
         $this->createNegativePayment($order, $response);
     }
 
-    private function createRefundRequest(TransactionResponse $response, array $body, int $orderId)
+    private function createRefundRequest(TransactionResponse $response, array $body, int $orderId): void
     {
-        $amountRefunded = $this->getRefundedAmount($response);
+        $status = $response->isSuccess() ? BkRefundRequest::STATUS_SUCCESS : BkRefundRequest::STATUS_FAILED;
+        $refundKey = $this->getRefundKey($response);
 
-        $refundRequest = new BkRefundRequest();
-        $refundRequest->setStatus(
-            $response->isSuccess() ? BkRefundRequest::STATUS_SUCCESS : BkRefundRequest::STATUS_FAILED
+        // The refund push may have recorded this refund already; the key is unique (BTI-1720).
+        $refundRequest = $this->findRecordedRefund($refundKey);
+        if ($refundRequest !== null) {
+            // A pending response never undoes the success the push recorded.
+            if ($refundRequest->getStatus() !== BkRefundRequest::STATUS_SUCCESS) {
+                $refundRequest->setStatus($status);
+            }
+            $refundRequest->setPayload($body);
+            $this->entityManager->flush();
+
+            return;
+        }
+
+        // Inserted without Doctrine: the push may insert the same key in the meantime.
+        $inserted = $this->refundRecords->insertIfNew(
+            $orderId,
+            $this->getRefundedAmount($response),
+            $status,
+            $refundKey,
+            $this->getPaymentKey($response),
+            $body,
+            ['response' => $response->toArray()]
         );
-        $refundRequest->setAmount($amountRefunded);
-        $refundRequest->setOrderId($orderId);
-        $refundRequest->setKey($response->getTransactionKey());
-        $refundRequest->setPaymentKey($this->getPaymentKey($response));
-        $refundRequest->setPayload($body);
-        $refundRequest->setData(['response' => $response->toArray()]);
-        $refundRequest->setCreatedAt(new \DateTime());
+        if (!$inserted) {
+            // The push recorded it in between: add the request body and this result to its record.
+            $this->refundRecords->completeExisting($refundKey, $body, $status);
+        }
+    }
 
-        $this->entityManager->persist($refundRequest);
-        $this->entityManager->flush();
+    /**
+     * A rejected request may come back without a key; the SDK getter cannot return that.
+     */
+    private function getRefundKey(TransactionResponse $response): string
+    {
+        $key = $response->get('Key');
 
-        return $refundRequest;
+        return is_string($key) ? $key : '';
+    }
+
+    private function findRecordedRefund(string $refundKey): ?BkRefundRequest
+    {
+        if ($refundKey === '') {
+            return null;
+        }
+
+        $refundRequest = $this->entityManager->getRepository(BkRefundRequest::class)->findOneBy(['key' => $refundKey]);
+
+        return $refundRequest instanceof BkRefundRequest ? $refundRequest : null;
     }
 
     /**
@@ -142,12 +196,17 @@ class Handler
         if (
             \Configuration::get(Settings::LABEL_REFUND_CREATE_NEGATIVE_PAYMENT)
         ) {
-            $this->paymentService->create(
-                $order,
-                $response->getTransactionKey(),
-                $response->getMethod(),
-                (-1) * $this->getRefundedAmount($response)
-            );
+            // The refund push may have booked it already (BTI-1720).
+            try {
+                $this->paymentService->bookRefundOnce(
+                    $order,
+                    $this->getRefundKey($response),
+                    (string) $response->getMethod(),
+                    (-1) * $this->getRefundedAmount($response)
+                );
+            } catch (PushInProgressException $e) {
+                // The refund push is booking it now; if it fails, Buckaroo sends it again.
+            }
         }
     }
 }

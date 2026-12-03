@@ -16,9 +16,18 @@
  */
 
 use Buckaroo\PrestaShop\Src\Container\ContainerAwareTrait;
+use Buckaroo\PrestaShop\Src\Push\OrderStateLock;
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
+use Buckaroo\PrestaShop\Src\Push\PushClaimRepository;
+use Buckaroo\PrestaShop\Src\Push\PushInProgressException;
+use Buckaroo\PrestaShop\Src\Push\RefundPushFallback;
+use Buckaroo\PrestaShop\Src\Push\RetryablePushFailure;
+use Buckaroo\PrestaShop\Src\Refund\Payment\Service as RefundPaymentService;
+use Buckaroo\PrestaShop\Src\Refund\Settings as RefundSettings;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
+use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPaymentService;
 use PrestaShop\PrestaShop\Core\Localization\Exception\LocalizationException;
 
@@ -32,6 +41,12 @@ class BuckarooCommonController extends ModuleFrontController
 
     /** @var Buckaroo3 */
     public $module;
+
+    /** @var CoreLogger|null set by each controller */
+    protected $logger;
+
+    /** @var PushClaimRepository|null one per request: it keeps the owner token of each claim it took */
+    private $pushClaims;
 
     public function __construct()
     {
@@ -429,8 +444,63 @@ class BuckarooCommonController extends ModuleFrontController
         $this->syncOrderTotalPaidReal($orderId);
     }
 
-    protected function updatePendingOrderStatus(int $orderId, int $newStatusCode, bool $sendEmail = false): bool
-    {
+    /**
+     * Change the order state when the transition table allows it (BTI-1720): to paid on a
+     * paid reply, or to a failed state on an unsuccessful direct response.
+     *
+     * @param string $channel OrderStateTransition::CHANNEL_PUSH for a signed push, CHANNEL_RETURN otherwise
+     * @param array{0:string,1:int,2:string}|null $claim reply to claim first (see replyClaim()); null when the caller holds it
+     * @param bool $paidReply the reply reports a final paid status (190)
+     * @param bool $notifyCustomer false: record the state without the customer email of that state
+     *
+     * @throws PushInProgressException on the push channel while another request holds the claim
+     */
+    protected function updatePendingOrderStatus(
+        int $orderId,
+        int $newStatusCode,
+        bool $sendEmail = false,
+        string $channel = OrderStateTransition::CHANNEL_RETURN,
+        ?array $claim = null,
+        bool $paidReply = true,
+        bool $notifyCustomer = true
+    ): bool {
+        // Replies of other transactions of this order wait until this change is done.
+        $lock = new OrderStateLock();
+        if (!$lock->acquire($orderId)) {
+            if ($channel === OrderStateTransition::CHANNEL_PUSH) {
+                throw new PushInProgressException('Order is being updated by another request');
+            }
+
+            return false;
+        }
+
+        try {
+            $changed = $this->changePendingOrderState($orderId, $newStatusCode, $sendEmail, $channel, $claim, $paidReply, $notifyCustomer);
+        } finally {
+            $lock->release($orderId);
+        }
+
+        if ($changed) {
+            $this->finalizeOrderPaymentsAfterStatusChange($orderId);
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Called under the order lock.
+     *
+     * @param array{0:string,1:int,2:string}|null $claim
+     */
+    private function changePendingOrderState(
+        int $orderId,
+        int $newStatusCode,
+        bool $sendEmail,
+        string $channel,
+        ?array $claim,
+        bool $paidReply,
+        bool $notifyCustomer
+    ): bool {
         // The push may have changed the status already: compare with the stored one.
         $this->clearOrderCache($orderId);
         $order = new Order($orderId);
@@ -439,33 +509,56 @@ class BuckarooCommonController extends ModuleFrontController
         }
 
         $currentState = (int) $order->getCurrentState();
-        if ($currentState === $newStatusCode) {
+        if (!OrderStateTransition::fromConfiguration()->allowsPaymentUpdate($currentState, $newStatusCode, $paidReply, $channel)) {
             return false;
         }
 
-        $pending = (int) Configuration::get('BUCKAROO_ORDER_STATE_DEFAULT');
-        $canceled = (int) Configuration::get('BUCKAROO_ORDER_STATE_FAILED');
-        $error = (int) Configuration::get('PS_OS_ERROR');
-        $outofstockUnpaid = (int) Configuration::get('PS_OS_OUTOFSTOCK_UNPAID');
-
-        if (!in_array($currentState, [$pending, $canceled, $error, $outofstockUnpaid], true)) {
-            return false;
+        // Of a push and a return carrying the same reply, only the first changes the order.
+        if ($claim !== null) {
+            $claimState = $this->claimReply($claim);
+            if ($claimState === PushClaimRepository::IN_PROGRESS && $channel === OrderStateTransition::CHANNEL_PUSH) {
+                // The other request may still fail: the push must be sent again.
+                throw new PushInProgressException('Order is being updated by another request');
+            }
+            if ($claimState !== PushClaimRepository::CLAIMED) {
+                return false;
+            }
         }
 
-        $history = new OrderHistory();
-        $history->id_order = $orderId;
-        $history->date_add = date('Y-m-d H:i:s');
-        $history->date_upd = date('Y-m-d H:i:s');
-        $history->changeIdOrderState($newStatusCode, $orderId, true);
-        $history->addWithemail($sendEmail);
-
-        $this->finalizeOrderPaymentsAfterStatusChange($orderId);
+        try {
+            $history = new OrderHistory();
+            $history->id_order = $orderId;
+            $history->date_add = date('Y-m-d H:i:s');
+            $history->date_upd = date('Y-m-d H:i:s');
+            $history->changeIdOrderState($newStatusCode, $orderId, true);
+            if ($notifyCustomer) {
+                $history->addWithemail($sendEmail);
+            } else {
+                $history->add(true);
+            }
+        } catch (Throwable $e) {
+            if ($claim !== null) {
+                $this->releaseReply($claim);
+            }
+            throw $e;
+        }
+        if ($claim !== null) {
+            $this->completeReply($claim);
+        }
 
         return true;
     }
 
-    protected function completeOrderIfFullyPaid(int $orderId, $response = null): bool
-    {
+    /**
+     * @param string $channel OrderStateTransition::CHANNEL_PUSH for a signed push, CHANNEL_RETURN otherwise
+     * @param array{0:string,1:int,2:string}|null $claim reply to claim before the order is marked paid
+     */
+    protected function completeOrderIfFullyPaid(
+        int $orderId,
+        $response = null,
+        string $channel = OrderStateTransition::CHANNEL_RETURN,
+        ?array $claim = null
+    ): bool {
         $this->prepareOrderPaymentsBeforePaidStatus($orderId, $response);
 
         $order = new Order($orderId);
@@ -475,7 +568,63 @@ class BuckarooCommonController extends ModuleFrontController
 
         $newStatus = (int) Buckaroo3::resolveStatusCode(BuckarooAbstract::BUCKAROO_SUCCESS, $orderId);
 
-        return $this->updatePendingOrderStatus($orderId, $newStatus);
+        return $this->updatePendingOrderStatus($orderId, $newStatus, false, $channel, $claim);
+    }
+
+    /**
+     * The claim of a reply: its transaction key, status code and type.
+     *
+     * @return array{0:string,1:int,2:string}
+     */
+    protected function replyClaim($response, string $type): array
+    {
+        $statusCode = (is_object($response) && method_exists($response, 'getStatusCodeValue'))
+            ? (int) $response->getStatusCodeValue()
+            : 0;
+
+        return [(string) ($response->transactions ?? ''), $statusCode, $type];
+    }
+
+    /**
+     * PushClaimRepository::CLAIMED when this request processes the reply: it claimed it, or
+     * the reply carries no transaction key to claim (a data request reply), as before BTI-1720.
+     * PROCESSED or IN_PROGRESS otherwise.
+     *
+     * @param array{0:string,1:int,2:string} $claim
+     */
+    protected function claimReply(array $claim): string
+    {
+        $claims = $this->pushClaims();
+        if (!$claims->isClaimable($claim[0], $claim[2])) {
+            return PushClaimRepository::CLAIMED;
+        }
+
+        return $claims->claim($claim[0], $claim[1], $claim[2]);
+    }
+
+    /**
+     * @param array{0:string,1:int,2:string} $claim
+     */
+    protected function completeReply(array $claim): void
+    {
+        $this->pushClaims()->complete($claim[0], $claim[1], $claim[2]);
+    }
+
+    /**
+     * @param array{0:string,1:int,2:string} $claim
+     */
+    protected function releaseReply(array $claim): void
+    {
+        $this->pushClaims()->release($claim[0], $claim[1], $claim[2]);
+    }
+
+    private function pushClaims(): PushClaimRepository
+    {
+        if ($this->pushClaims === null) {
+            $this->pushClaims = new PushClaimRepository();
+        }
+
+        return $this->pushClaims;
     }
 
     protected function markOrderPaidAfterSuccessfulReturn(int $orderId, $response = null): bool
@@ -488,7 +637,13 @@ class BuckarooCommonController extends ModuleFrontController
         $this->prepareOrderPaymentsBeforePaidStatus($orderId, $response);
 
         $newStatus = (int) Buckaroo3::resolveStatusCode(BuckarooAbstract::BUCKAROO_SUCCESS, $orderId);
-        $updated = $this->updatePendingOrderStatus($orderId, $newStatus);
+        $updated = $this->updatePendingOrderStatus(
+            $orderId,
+            $newStatus,
+            false,
+            OrderStateTransition::CHANNEL_RETURN,
+            $this->replyClaim($response, PushClaimRepository::TYPE_PAYMENT)
+        );
 
         if (!$updated) {
             $this->finalizeOrderPaymentsAfterStatusChange($orderId);
@@ -563,5 +718,139 @@ class BuckarooCommonController extends ModuleFrontController
     protected function getReplyAmount($response): float
     {
         return (float) urldecode((string) ($response->amount ?? 0));
+    }
+
+    /**
+     * A signed refund push: recorded once per refund transaction and status (BTI-1720).
+     * Refund pushes arrive at the push controller; refunds started before 5.5.0 still
+     * send them to the customer return, which hands them over here.
+     */
+    protected function handleRefundPush(?Order $order, $response): void
+    {
+        $claim = $this->replyClaim($response, PushClaimRepository::TYPE_REFUND);
+        try {
+            $claimState = $this->claimReply($claim);
+        } catch (Throwable $th) {
+            if (!RetryablePushFailure::matches($th)) {
+                throw $th;
+            }
+            // Also on the customer return: answer the push, never redirect it.
+            header('HTTP/1.1 503 Service Unavailable');
+            $this->logger->logError('Refund push could not be claimed; Buckaroo sends it again', (string) $th);
+
+            return;
+        }
+        if ($claimState !== PushClaimRepository::CLAIMED) {
+            $this->answerUnclaimedPush($claimState, 'Refund push');
+
+            return;
+        }
+
+        if (!$order instanceof Order) {
+            // A refund of an order this shop does not have; sending it again changes nothing.
+            $this->logger->logError('Refund push: no order for this refund', ['transaction' => $response->transactions]);
+            $this->completeReply($claim);
+            echo 'OK';
+
+            return;
+        }
+
+        try {
+            $this->processRefundPush($order, $response);
+        } catch (Throwable $th) {
+            if (RetryablePushFailure::matches($th)) {
+                // Busy or not stored: let Buckaroo send the push again.
+                $this->releaseReply($claim);
+                header('HTTP/1.1 503 Service Unavailable');
+                $this->logger->logError('Refund push failed; Buckaroo sends it again', (string) $th);
+
+                return;
+            }
+
+            // An invalid refund push fails the same way every time: log it and acknowledge it.
+            $this->logger->logError('Refund push could not be processed', (string) $th);
+            $this->completeReply($claim);
+            echo 'OK';
+
+            return;
+        }
+        $this->completeReply($claim);
+        echo 'OK';
+    }
+
+    /**
+     * A push this request did not claim: processed before (200, Buckaroo stops sending it),
+     * or being processed by another request (503, Buckaroo sends it again later).
+     */
+    protected function answerUnclaimedPush(string $claimState, string $label): void
+    {
+        if ($claimState === PushClaimRepository::IN_PROGRESS) {
+            header('HTTP/1.1 503 Service Unavailable');
+            $this->logger->logInfo($label . ' is being processed by another request');
+            echo 'Push is being processed';
+
+            return;
+        }
+
+        $this->logger->logInfo($label . ' already processed');
+        echo 'OK';
+    }
+
+    private function processRefundPush(Order $order, $response): void
+    {
+        if ($this->hasService('buckaroo.refund.push.handler')) {
+            // Preferred path: use the Symfony service so refunds are tracked
+            $refundPushHandler = $this->getService('buckaroo.refund.push.handler');
+            $refundPushHandler->handle($response->getPushPayload());
+
+            if ($this->hasService('buckaroo.refund.order.message')) {
+                $messageRepo = $this->getService('buckaroo.refund.order.message');
+                $messageRepo->add(
+                    $order,
+                    'Buckaroo refund message (' . $response->transactions . '): ' . $response->statusmessage
+                );
+            }
+
+            return;
+        }
+
+        // Fallback path: container service not available (common on some PS9 setups).
+        $this->logger->logWarn('Refund push handler service not available, applying simple refund fallback');
+
+        $amountCredit = (float) $response->amount_credit;
+        $refundKey = (string) $response->transactions;
+        $plan = RefundPushFallback::fromConfiguration()->plan(
+            BuckarooPaymentStatus::isPaid($response->getStatusCodeValue()),
+            $amountCredit,
+            (float) $order->total_paid,
+            (int) $order->getCurrentState(),
+            (bool) Configuration::get(RefundSettings::LABEL_REFUND_CREATE_NEGATIVE_PAYMENT)
+        );
+
+        if ($plan['state'] > 0) {
+            $history = new OrderHistory();
+            $history->id_order = (int) $order->id;
+            $history->date_add = date('Y-m-d H:i:s');
+            $history->date_upd = date('Y-m-d H:i:s');
+            $history->changeIdOrderState($plan['state'], (int) $order->id);
+            $history->addWithemail(false);
+        }
+
+        $method = (string) $response->getPushValue('brq_transaction_method');
+        if ($plan['book_payment'] && $method !== '') {
+            // The back-office refund response may have booked it already.
+            (new RefundPaymentService())->bookRefundOnce($order, $refundKey, $method, -1 * $amountCredit);
+        }
+
+        $message = new Message();
+        $message->id_order = (int) $order->id;
+        $message->message = sprintf(
+            'Buckaroo refund (fallback) of %s received, status %d. Transaction key: %s. Message: %s',
+            $amountCredit,
+            $response->getStatusCodeValue(),
+            $refundKey,
+            (string) $response->statusmessage
+        );
+        $message->add();
     }
 }

@@ -60,6 +60,14 @@ class RefundRequestBuilderTest extends TestCase
         $this->assertSame('GGADEYTRM_55', $body['order']);
     }
 
+    public function testRefundPushIsSentToThePushController(): void
+    {
+        $body = (new QuantityBasedBuilder())->create($this->makeOrder(), $this->makePayment('ideal'), 28.80);
+
+        $this->assertSame('https://shop.test/module/buckaroo3/return', $body['pushURL']);
+        $this->assertSame('https://shop.test/module/buckaroo3/return', $body['pushURLFailure']);
+    }
+
     public function testFashionchequePartialRefundBodyUsesPartialAmount(): void
     {
         $body = (new QuantityBasedBuilder())->create($this->makeOrder(), $this->makePayment('fashioncheque'), 10.00);

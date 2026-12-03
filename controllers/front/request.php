@@ -17,6 +17,7 @@
 
 use Buckaroo\PrestaShop\Src\Express\ExpressCheckoutService;
 use Buckaroo\PrestaShop\Src\Express\Wallet;
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentMethodRepository;
 use Buckaroo\PrestaShop\Src\Service\BuckarooFeeCalculator;
@@ -828,18 +829,17 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         $this->logger->logDebug('Find order by cart ID', 'Order found. ID: ' . $id_order);
         $this->logger->logInfo('Update order history with status: ' . Buckaroo3::resolveStatusCode($response->status));
 
-        $order = new Order($id_order);
-        $new_status_code = Buckaroo3::resolveStatusCode($response->status);
-        $pending = Configuration::get('BUCKAROO_ORDER_STATE_DEFAULT');
-        $canceled = Configuration::get('BUCKAROO_ORDER_STATE_FAILED');
-        $error = Configuration::get('PS_OS_ERROR');
-
-        if ($new_status_code != $order->getCurrentState() && ($pending == $order->getCurrentState() || $error == $order->getCurrentState() || $canceled == $order->getCurrentState())) {
-            $order_history = new OrderHistory();
-            $order_history->id_order = $id_order;
-            $order_history->changeIdOrderState(Buckaroo3::resolveStatusCode($response->status), $id_order);
-            $order_history->add(true);
-        }
+        // Under the order lock and the transition table, like the push and the return (BTI-1720).
+        // No customer email here, as before: the push of the payment notifies the customer.
+        $this->updatePendingOrderStatus(
+            (int) $id_order,
+            (int) Buckaroo3::resolveStatusCode($response->status),
+            false,
+            OrderStateTransition::CHANNEL_RETURN,
+            null,
+            $response->isPaid(),
+            false
+        );
     }
 
     private function handleFailedRequest($cartId)

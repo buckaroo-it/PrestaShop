@@ -18,6 +18,7 @@
 namespace Buckaroo\PrestaShop\Src\Refund\Push;
 
 use Buckaroo\PrestaShop\Src\Entity\BkRefundRequest;
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
 use Buckaroo\PrestaShop\Src\Push\PushPayload;
 use Buckaroo\PrestaShop\Src\Refund\Payment\Service as PaymentService;
 use Buckaroo\PrestaShop\Src\Refund\Settings;
@@ -57,15 +58,22 @@ class Handler
      */
     protected $statusService;
 
+    /**
+     * @var OrderStateTransition|null
+     */
+    private $transition;
+
     public function __construct(
         EntityManager $entityManager,
         PaymentService $paymentService,
-        StatusService $statusService
+        StatusService $statusService,
+        ?OrderStateTransition $transition = null
     ) {
         $this->request = Request::createFromGlobals();
         $this->entityManager = $entityManager;
         $this->paymentService = $paymentService;
         $this->statusService = $statusService;
+        $this->transition = $transition;
     }
 
     /**
@@ -85,8 +93,16 @@ class Handler
         } else {
             $this->updateRefundRequest($refundRequest);
         }
+        // Also when the record exists: an earlier pending push or the back-office
+        // response may have recorded the refund without booking it.
+        $this->createNegativePayment($order);
 
-        $this->statusService->setRefunded($order);
+        // Only a successful refund changes the order, and an order that was never paid
+        // (awaiting, cancelled, failed) keeps its state (BTI-1720).
+        $transition = $this->transition ?? OrderStateTransition::fromConfiguration();
+        if ($this->refundIsSuccessful() && $transition->allowsRefundUpdate((int) $order->getCurrentState())) {
+            $this->statusService->setRefunded($order);
+        }
     }
 
     /**
@@ -100,7 +116,6 @@ class Handler
     {
         try {
             $this->createRefundRequest($order->id);
-            $this->createNegativePayment($order);
         } catch (\Throwable $th) {
             throw new \Exception('Cannot update order with refund', 0, $th);
         }
@@ -119,10 +134,10 @@ class Handler
             \Configuration::get(Settings::LABEL_REFUND_CREATE_NEGATIVE_PAYMENT)
             && $this->refundIsSuccessful()
         ) {
-            $this->paymentService->create(
+            $this->paymentService->bookRefundOnce(
                 $order,
                 $this->getRefundKey(),
-                $this->getPushValue('brq_transaction_method'),
+                (string) $this->getPushValue('brq_transaction_method'),
                 (-1) * $this->getRefundAmount()
             );
         }
@@ -205,9 +220,13 @@ class Handler
     private function updateRefundRequest(BkRefundRequest $refundRequest)
     {
         $refundRequest->setData(['pushes' => [$this->getPushFields()]]);
-        $refundRequest->setStatus(
-            $this->refundIsSuccessful() ? BkRefundRequest::STATUS_SUCCESS : BkRefundRequest::STATUS_FAILED
-        );
+        // The back-office response and the pushes share this record: a later pending or
+        // repeated push never undoes a recorded success (BTI-1720).
+        if ($refundRequest->getStatus() !== BkRefundRequest::STATUS_SUCCESS) {
+            $refundRequest->setStatus(
+                $this->refundIsSuccessful() ? BkRefundRequest::STATUS_SUCCESS : BkRefundRequest::STATUS_FAILED
+            );
+        }
         $this->entityManager->flush($refundRequest);
 
         return $refundRequest;
