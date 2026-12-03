@@ -37,6 +37,19 @@ class BuckarooGroupTransactionService
     private const TABLE = 'bk_group_transaction';
     private const STATUS_SUCCESS = 190;
 
+    /** @var callable(int): string ISO code of a cart's currency */
+    private $cartCurrency;
+
+    /**
+     * @param callable(int): string|null $cartCurrency ISO code of a cart's currency; the cart's own by default
+     */
+    public function __construct(?callable $cartCurrency = null)
+    {
+        $this->cartCurrency = $cartCurrency ?? static function (int $cartId): string {
+            return (string) \Currency::getIsoCodeById((int) (new \Cart($cartId))->id_currency);
+        };
+    }
+
     /**
      * Persist a new gift card partial payment row.
      *
@@ -85,6 +98,43 @@ class BuckarooGroupTransactionService
         \Db::getInstance()->update(self::TABLE, ['status' => (int) $status], $where);
     }
 
+    /**
+     * The row of a gift card transaction, whatever its status (BTI-1718).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findByTransactionKey(string $transactionKey): ?array
+    {
+        if ($transactionKey === '') {
+            return null;
+        }
+
+        $row = \Db::getInstance()->getRow(
+            'SELECT * FROM `' . _DB_PREFIX_ . pSQL(self::TABLE) . '` WHERE `transaction_key` = \'' . pSQL($transactionKey) . '\''
+        );
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * A pending giftcard is stored with the requested amount. When its paid push confirms a
+     * lower amount (the card covered less), store what was paid. A confirmed row keeps its
+     * amount. Called before updateGroupTransactionStatus() confirms the row.
+     */
+    public function confirmPendingAmount(string $transactionKey, float $amount): void
+    {
+        $row = $this->findByTransactionKey($transactionKey);
+        if ($row === null || $amount <= 0 || BuckarooPaymentStatus::isPaid($row['status'] ?? 0)) {
+            return;
+        }
+
+        \Db::getInstance()->update(
+            self::TABLE,
+            ['amount' => round($amount, 2)],
+            '`transaction_key` = \'' . pSQL($transactionKey) . '\' AND `status` <> ' . self::STATUS_SUCCESS
+        );
+    }
+
     public function hasTransaction(int $cartId, string $transactionKey): bool
     {
         if ($cartId <= 0 || $transactionKey === '') {
@@ -115,9 +165,56 @@ class BuckarooGroupTransactionService
      * Return all successful (non-fully-refunded) rows for a cart.
      * Each row contains: transaction_key, amount, refunded_amount, currency, card_code.
      *
+     * Only rows charged in the cart's currency: a giftcard charged in another currency
+     * (the customer switched currency afterwards) never counts towards the cart or its
+     * order (BTI-1718). Rows stored without a currency count.
+     *
      * @return array<int, array<string, mixed>>
      */
     public function getGroupTransactionItems(int $cartId): array
+    {
+        $rows = $this->getSuccessfulRows($cartId);
+        if ($rows === []) {
+            return [];
+        }
+
+        $cartCurrency = $this->cartCurrencyIso($cartId);
+        $items = [];
+        foreach ($rows as $row) {
+            if ($this->rowCurrency($row) === '' || $this->rowCurrency($row) === $cartCurrency) {
+                $items[] = $row;
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * The currency of a giftcard charged for the cart in another currency than the cart's,
+     * or null. Such a giftcard does not count towards the cart: the customer must switch
+     * back to that currency before paying the rest (BTI-1718).
+     */
+    public function getOtherGiftcardCurrency(int $cartId): ?string
+    {
+        $rows = $this->getSuccessfulRows($cartId);
+        if ($rows === []) {
+            return null;
+        }
+
+        $cartCurrency = $this->cartCurrencyIso($cartId);
+        foreach ($rows as $row) {
+            if ($this->rowCurrency($row) !== '' && $this->rowCurrency($row) !== $cartCurrency) {
+                return $this->rowCurrency($row);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function getSuccessfulRows(int $cartId): array
     {
         if ($cartId <= 0) {
             return [];
@@ -131,6 +228,19 @@ class BuckarooGroupTransactionService
         );
 
         return is_array($rows) ? $rows : [];
+    }
+
+    private function cartCurrencyIso(int $cartId): string
+    {
+        return strtoupper(trim((string) call_user_func($this->cartCurrency, $cartId)));
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private function rowCurrency(array $row): string
+    {
+        return strtoupper(trim((string) ($row['currency'] ?? '')));
     }
 
     /**

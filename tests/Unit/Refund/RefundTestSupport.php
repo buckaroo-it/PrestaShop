@@ -111,6 +111,14 @@ if (!class_exists('Order')) {
             return self::$byCart;
         }
 
+        /** @var Order[] Orders returned by getByReference(). */
+        public static $byReference = [];
+
+        public static function getByReference($reference)
+        {
+            return self::$byReference;
+        }
+
         public function getCurrentState()
         {
             return $this->current_state;
@@ -128,8 +136,21 @@ if (!class_exists('OrderPayment')) {
         public $payment_method = 'fashioncheque';
         public $conversion_rate = 1;
 
+        /** @var OrderPayment[] Payments returned by getByOrderReference(). */
+        public static $byReference = [];
+
+        /** @var int Number of payments saved. */
+        public static $saved = 0;
+
+        public static function getByOrderReference($reference)
+        {
+            return self::$byReference;
+        }
+
         public function save()
         {
+            ++self::$saved;
+
             return true;
         }
     }

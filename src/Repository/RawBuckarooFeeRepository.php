@@ -56,7 +56,8 @@ class RawBuckarooFeeRepository
     }
 
     /**
-     * Retrieves a fee record by order ID.
+     * The payment fee of an order: the newest fee row with a fee, which is the one in the
+     * order totals. Rows of requests without a fee (0.00, BTI-1718) are no fee.
      *
      * @param int $orderId
      *
@@ -64,9 +65,32 @@ class RawBuckarooFeeRepository
      */
     public function getFeeByOrderId($orderId)
     {
-        $sql = 'SELECT * FROM ' . _DB_PREFIX_ . 'bk_buckaroo_fee WHERE id_order = ' . (int) $orderId;
+        foreach ($this->getFeesByOrderId((int) $orderId) as $row) {
+            if ((float) ($row['buckaroo_fee_tax_incl'] ?? 0) > 0) {
+                return $row;
+            }
+        }
 
-        return \Db::getInstance()->getRow($sql);
+        return false;
+    }
+
+    /**
+     * Every fee stored for an order, newest first: one row per payment request, 0.00 for a
+     * request without a fee (BTI-1718).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getFeesByOrderId(int $orderId): array
+    {
+        if ($orderId <= 0) {
+            return [];
+        }
+
+        $rows = \Db::getInstance()->executeS(
+            'SELECT * FROM ' . _DB_PREFIX_ . 'bk_buckaroo_fee WHERE id_order = ' . (int) $orderId . ' ORDER BY id DESC'
+        );
+
+        return is_array($rows) ? $rows : [];
     }
 
     /**

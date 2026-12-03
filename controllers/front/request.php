@@ -111,6 +111,10 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
                 return;
             }
 
+            if (!$this->hasGiftcardsInCartCurrency($cart)) {
+                return;
+            }
+
             $payment_method = Tools::strtolower(trim((string) Tools::getValue('method', '')));
             if (!$this->isValidPaymentMethod($payment_method, $cart)) {
                 return;
@@ -663,8 +667,10 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             $this->context->cookie->__set('HtmlText', $response->consumerMessage['HtmlText']);
         }
 
-        // If a giftcard was applied before this payment, record it on the order now
-        $this->prepareOrderPaymentsBeforePaidStatus((int) $id_order, $response);
+        // If a giftcard was applied before this payment, record it on the order now. A paid
+        // response is booked only for the currency and amount of the order (BTI-1718).
+        $paidReply = $response->isPaid() && $this->replyMatchesOrderUnderLock($response, new Order((int) $id_order)) ? $response : null;
+        $this->prepareOrderPaymentsBeforePaidStatus((int) $id_order, $paidReply);
         $this->clearGiftcardCookies();
 
         Tools::redirect($this->context->link->getPageLink('order-confirmation', true, null, [
@@ -728,7 +734,11 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         if ($transactionKey !== '') {
             $this->createTransactionMessage($id_order, 'Transaction Key: ' . $transactionKey);
         }
-        if (!$result['duplicate'] && $result['amount_matches']) {
+        if (!$result['duplicate']
+            && $result['amount_matches']
+            // BTI-1718: checked before the payment is booked.
+            && $this->replyMatchesOrderUnderLock($response, new Order($id_order))
+        ) {
             // Paid directly (express wallets): book the payment with its transaction key and
             // mark the order paid now, like a successful return. The push then finds it paid.
             $this->recordDirectPayment(
@@ -739,8 +749,9 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             );
             $this->markOrderPaidAfterSuccessfulReturn($id_order, $response);
         } else {
-            // Another payment created the order, or the amount differs: only record the totals.
-            $this->prepareOrderPaymentsBeforePaidStatus($id_order, $response);
+            // Another payment created the order, or the amount or currency differs: only record the totals.
+            // This payment is not booked on the order (BTI-1718).
+            $this->prepareOrderPaymentsBeforePaidStatus($id_order);
         }
         $this->clearGiftcardCookies();
 
@@ -828,6 +839,11 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
     {
         $this->logger->logDebug('Find order by cart ID', 'Order found. ID: ' . $id_order);
         $this->logger->logInfo('Update order history with status: ' . Buckaroo3::resolveStatusCode($response->status));
+
+        // A paid response changes the order only for its currency and amount (BTI-1718).
+        if ($response->isPaid() && !$this->replyMatchesOrderUnderLock($response, new Order((int) $id_order))) {
+            return;
+        }
 
         // Under the order lock and the transition table, like the push and the return (BTI-1720).
         // No customer email here, as before: the push of the payment notifies the customer.
@@ -1015,6 +1031,27 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         }
 
         $this->handleInvalidCart($cart, 'Failed to duplicate cart for retry.');
+
+        return false;
+    }
+
+    /**
+     * A giftcard charged before the customer switched the shop currency does not count
+     * towards the cart (BTI-1718). Ask them to switch back instead of charging the full total.
+     */
+    private function hasGiftcardsInCartCurrency(Cart $cart): bool
+    {
+        $otherCurrency = (new BuckarooGroupTransactionService())->getOtherGiftcardCurrency((int) $cart->id);
+        if ($otherCurrency === null) {
+            return true;
+        }
+
+        $this->logger->logError('Giftcard of cart ' . (int) $cart->id . ' was charged in ' . $otherCurrency . '; payment not started');
+        $this->redirectToCheckoutStep(3, sprintf(
+            $this->module->l('A giftcard on this order was paid in %s. Please switch the shop currency back to %s to complete your order.'),
+            $otherCurrency,
+            $otherCurrency
+        ));
 
         return false;
     }
