@@ -266,6 +266,34 @@ class BuckarooGroupTransactionService
     }
 
     /**
+     * The giftcard amounts checkout shows for the cart. The stored giftcards count; until
+     * the first one is stored (the moment between applying it and the next page load) the
+     * amounts kept in the customer session are shown. A giftcard charged in another
+     * currency than the cart's counts for nothing, and the session amounts (in that other
+     * currency) are not shown either: checkout asks to switch back to it (BTI-1718).
+     *
+     * @return array{already_paid: float, remaining: float, other_currency: string|null}
+     */
+    public function checkoutAmounts(int $cartId, float $cartTotal, float $sessionAlreadyPaid, float $sessionRemaining): array
+    {
+        $otherCurrency = $this->getOtherGiftcardCurrency($cartId);
+        if ($otherCurrency !== null) {
+            return ['already_paid' => 0.0, 'remaining' => 0.0, 'other_currency' => $otherCurrency];
+        }
+
+        $alreadyPaid = $this->getAlreadyPaid($cartId);
+        if ($alreadyPaid > 0) {
+            return [
+                'already_paid' => $alreadyPaid,
+                'remaining' => $this->getRemainingAmount($cartId, $cartTotal),
+                'other_currency' => null,
+            ];
+        }
+
+        return ['already_paid' => $sessionAlreadyPaid, 'remaining' => $sessionRemaining, 'other_currency' => null];
+    }
+
+    /**
      * OriginalTransactionKey required for PayRemainder after a partial giftcard.
      * Prefer the newest successful group transaction id for this cart.
      */

@@ -89,6 +89,42 @@ final class BuckarooGroupTransactionCurrencyTest extends TestCase
         $this->assertNull($this->service('EUR')->getOtherGiftcardCurrency(56));
     }
 
+    public function testCheckoutShowsNoGiftcardAmountsWhileAGiftcardIsInAnotherCurrency(): void
+    {
+        // The session still holds the amounts of the giftcard paid in GBP.
+        $this->assertSame(
+            ['already_paid' => 0.0, 'remaining' => 0.0, 'other_currency' => 'GBP'],
+            $this->service('EUR')->checkoutAmounts(55, 100.00, 5.00, 95.00)
+        );
+    }
+
+    public function testCheckoutShowsTheStoredGiftcardAmounts(): void
+    {
+        \Db::reset();
+        $this->giftcard('GIFTCARDEUR', 20.00, 'EUR');
+
+        $this->assertSame(
+            ['already_paid' => 20.0, 'remaining' => 80.0, 'other_currency' => null],
+            $this->service('EUR')->checkoutAmounts(55, 100.00, 0.0, 0.0)
+        );
+    }
+
+    public function testCheckoutUsesTheSessionAmountsUntilTheGiftcardIsStored(): void
+    {
+        \Db::reset();
+        $giftcards = \Db::$giftcards;
+        \Db::$giftcards = [];
+
+        try {
+            $this->assertSame(
+                ['already_paid' => 20.0, 'remaining' => 30.0, 'other_currency' => null],
+                $this->service('EUR')->checkoutAmounts(55, 50.00, 20.00, 30.00)
+            );
+        } finally {
+            \Db::$giftcards = $giftcards;
+        }
+    }
+
     private function service(string $cartCurrency): BuckarooGroupTransactionService
     {
         return new BuckarooGroupTransactionService(function (int $cartId) use ($cartCurrency): string {
