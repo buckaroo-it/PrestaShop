@@ -129,9 +129,22 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
             if ($response->brq_relatedtransaction_partialpayment != null) {
                 $this->logger->logInfo('PUSH', 'Partial payment PUSH received ' . $response->status);
 
+                // BTI-1718: a paid part confirms its giftcard and is booked only for its currency and amount.
+                if ($response->isPaid() && !$this->partialPaymentMatches($response, (int) $id_order)) {
+                    echo 'OK';
+                    exit;
+                }
+
                 // Confirm the gift card group-transaction row in the DB regardless of whether
                 // the order exists yet (the push may arrive before validateOrder completes).
                 $groupTransactionService = new BuckarooGroupTransactionService();
+                if ($response->isPaid()) {
+                    // A pending giftcard may have covered less than requested: count what was paid.
+                    $groupTransactionService->confirmPendingAmount(
+                        (string) $response->transactions,
+                        $this->getReplyAmount($response)
+                    );
+                }
                 $groupTransactionService->updateGroupTransactionStatus(
                     (string) $response->transactions,
                     $response->getStatusCodeValue()
@@ -245,12 +258,8 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
             try {
                 $this->clearOrderCache((int) $id_order);
                 $order = new Order($id_order);
-                if (OrderStateTransition::fromConfiguration()->allowsPaymentUpdate(
-                    (int) $order->getCurrentState(),
-                    $new_status_code,
-                    $response->isPaid(),
-                    OrderStateTransition::CHANNEL_PUSH
-                )) {
+                // BTI-1718: a paid push changes the order only for its currency and amount.
+                if ($this->pushMayChangeOrder($order, $new_status_code, $response)) {
                     $claimState = $this->claimReply($claim);
                 }
 
@@ -331,7 +340,13 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
 
         $buckarooFee = $this->buckarooFeeRepository->getFeeByOrderId($order->id);
 
-        if ($buckarooFee && (isset($payments, $payment) && $payment->payment_method != 'Group transaction')) {
+        // Only a paid push this request applied (pushMayChangeOrder() checked its currency and
+        // amount) may set the amount of the order payment.
+        if ($buckarooFee
+            && $claimState === PushClaimRepository::CLAIMED
+            && $response->isPaid()
+            && (isset($payments, $payment) && $payment->payment_method != 'Group transaction')
+        ) {
             $jj = 0;
             foreach ($payments as $payment) {
                 if ($jj > 0) {

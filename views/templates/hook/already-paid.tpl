@@ -10,7 +10,11 @@
  * @copyright Copyright (c) Buckaroo B.V.
  * @license   http://opensource.org/licenses/afl-3.0.php  Academic Free License (AFL 3.0)
  *}
-{if isset($buckarooAlreadyPaid) && $buckarooAlreadyPaid > 0}
+{if isset($buckarooGiftcardCurrencyNotice) && $buckarooGiftcardCurrencyNotice}
+<div id="buckaroo-already-paid-block" class="bk-already-paid-block alert alert-warning" style="margin-bottom:15px;">
+    {$buckarooGiftcardCurrencyNotice|escape:'htmlall':'UTF-8'}
+</div>
+{elseif isset($buckarooAlreadyPaid) && $buckarooAlreadyPaid > 0}
 <div id="buckaroo-already-paid-block" class="bk-already-paid-block alert alert-info" style="margin-bottom:15px;">
 
     {* One line per gift card that was applied; amounts are formatted in PHP with the shop locale *}

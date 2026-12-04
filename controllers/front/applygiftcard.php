@@ -94,6 +94,19 @@ class Buckaroo3ApplygiftcardModuleFrontController extends BuckarooCommonControll
         $currency = $this->context->currency;
         $cartTotal = (float) $cart->getOrderTotal(true, Cart::BOTH);
         $groupTransactionService = new BuckarooGroupTransactionService();
+
+        // A giftcard charged in another currency does not count towards this cart (BTI-1718).
+        $otherCurrency = $groupTransactionService->getOtherGiftcardCurrency((int) $cart->id);
+        if ($otherCurrency !== null) {
+            $this->logger->logError('Giftcard of cart ' . (int) $cart->id . ' was charged in ' . $otherCurrency);
+            $this->redirectWithError(sprintf(
+                $this->module->l('A giftcard on this order was paid in %s. Please switch the shop currency back to %s to complete your order.'),
+                $otherCurrency,
+                $otherCurrency
+            ));
+
+            return;
+        }
         $alreadyPaid = $groupTransactionService->getAlreadyPaid((int) $cart->id);
         $amountToCharge = $groupTransactionService->getRemainingAmount((int) $cart->id, $cartTotal);
 

@@ -215,6 +215,8 @@ abstract class Checkout
 
         if (is_array($buckarooFee) && $buckarooFee['buckaroo_fee_tax_incl'] > 0) {
             $this->updateOrderFee($buckarooFee);
+        } else {
+            $this->recordRequestWithoutFee($currency);
         }
 
         $this->setPaymentRequestDetails($currency);
@@ -266,6 +268,21 @@ abstract class Checkout
         if ((int) $order_id > 0) {
             $this->updateOrderTotals($order_id, $buckarooFeeTaxExcl, $buckarooFeeTaxIncl);
         }
+    }
+
+    /**
+     * Record that this request for an existing order carries no fee (a 0.00 fee row). A paid
+     * reply is accepted for the amount of any request made for the order, with or without
+     * a fee, whatever order the customer tried the methods in (BTI-1718).
+     */
+    protected function recordRequestWithoutFee($currency): void
+    {
+        $order_id = (int) Order::getIdByCartId($this->cart->id);
+        if ($order_id <= 0) {
+            return;
+        }
+
+        (new RawBuckarooFeeRepository())->insertFee($this->reference, $this->cart->id, $order_id, 0, 0, $currency->iso_code);
     }
 
     /**

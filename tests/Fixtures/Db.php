@@ -89,12 +89,45 @@ if (!class_exists('Db')) {
 
         public function executeS($query)
         {
+            // A table a test filled: the rows of its simple WHERE clause (newest first on DESC).
+            if (is_string($query)
+                && preg_match('/FROM `?' . preg_quote(_DB_PREFIX_, '/') . '(\w+)`?\s+WHERE\s+(.+)$/s', $query, $m)
+                && isset($this->tables[$m[1]])
+            ) {
+                $ids = $this->matching($m[1], $m[2]);
+                if (stripos($m[2], 'DESC') !== false) {
+                    rsort($ids);
+                }
+
+                return array_map(function ($id) use ($m) {
+                    return $this->tables[$m[1]][$id];
+                }, $ids);
+            }
+
             return self::$giftcards;
         }
 
         public function execute($sql)
         {
             return true;
+        }
+
+        /** @var bool false: GET_LOCK times out (another request holds the named lock). */
+        public static $namedLocksFree = true;
+
+        /**
+         * Only the named locks of OrderStateLock: GET_LOCK answers as configured, RELEASE_LOCK frees.
+         */
+        public function getValue($sql, $useCache = true)
+        {
+            if (stripos((string) $sql, 'GET_LOCK(') !== false) {
+                return self::$namedLocksFree ? '1' : '0';
+            }
+            if (stripos((string) $sql, 'RELEASE_LOCK(') !== false) {
+                return '1';
+            }
+
+            return false;
         }
 
         public function insert($table, $data)
@@ -142,10 +175,12 @@ if (!class_exists('Db')) {
         private function matching(string $table, string $where): array
         {
             $where = preg_replace('/\s+ORDER BY.*$/s', '', $where);
-            preg_match('/(\w+)\s*=\s*\'?([^\']*)\'?/', (string) $where, $m);
+            // The first condition only: `column` = 'quoted value' or a bare value.
+            preg_match('/`?(\w+)`?\s*=\s*(?:\'([^\']*)\'|([^\s\']+))/', (string) $where, $m);
+            $value = stripslashes(($m[2] ?? '') !== '' ? $m[2] : (string) ($m[3] ?? ''));
             $ids = [];
             foreach ($this->tables[$table] ?? [] as $id => $row) {
-                if ((string) ($row[$m[1]] ?? '') === stripslashes($m[2])) {
+                if ((string) ($row[$m[1]] ?? '') === $value) {
                     $ids[] = $id;
                 }
             }
