@@ -1,2 +1,5 @@
 parameters:
-	ignoreErrors: []
+	ignoreErrors:
+		-
+			message: "#^Attribute class PrestaShopBundle\\\\Security\\\\Attribute\\\\AdminSecurity does not exist\\.$#"
+			path: ../../../controllers/admin/*

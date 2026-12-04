@@ -18,6 +18,8 @@
 namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Service\BuckarooClientFactory;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -32,6 +34,10 @@ class TestCredentialsApi extends BaseApiController
         $this->clientFactory = $clientFactory;
     }
 
+    /**
+     * @AdminSecurity("is_granted('update', 'AdminBuckaroo')")
+     */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminBuckaroo')")]
     public function initContent()
     {
         $data = $this->getJsonInput();

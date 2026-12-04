@@ -96,6 +96,12 @@ if (!class_exists('Order')) {
         /** @var int|null State of orders the code under test loads itself. */
         public static $loadedState;
 
+        /** @var string|null Module of orders the code under test loads itself. */
+        public static $loadedModule;
+
+        /** @var OrderPayment[] Payments returned by getOrderPayments(). */
+        public static $loadedPayments = [];
+
         public function __construct($id = null)
         {
             if ($id !== null) {
@@ -104,6 +110,14 @@ if (!class_exists('Order')) {
             if (self::$loadedState !== null) {
                 $this->current_state = self::$loadedState;
             }
+            if (self::$loadedModule !== null) {
+                $this->module = self::$loadedModule;
+            }
+        }
+
+        public function getOrderPayments()
+        {
+            return self::$loadedPayments;
         }
 
         /**

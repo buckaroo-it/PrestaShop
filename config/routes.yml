@@ -3,30 +3,35 @@ buckaroo_klarna_cancel_reservation:
     methods: [POST]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\AdminKlarnaReservationController::cancelReservation'
+        _legacy_controller: AdminOrders
 
 buckaroo_klarna_extend_reservation:
     path: buckaroo3/klarna/extend-reservation
     methods: [POST]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\AdminKlarnaReservationController::extendReservation'
+        _legacy_controller: AdminOrders
 
 buckaroo_refund:
     path: buckaroo3/refund
     methods: [POST]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\AdminRefundController::refund'
+        _legacy_controller: AdminOrders
 
 buckaroo_set_refund_fee_flag:
     path: buckaroo3/refund/fee-flag
     methods: [POST]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\AdminRefundController::setRefundFeeFlag'
+        _legacy_controller: AdminOrders
 
 buckaroo_config_paymentMethod:
     path: buckaroo3/config/payment/methods
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\PaymentMethodConfig::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -35,6 +40,7 @@ buckaroo_config_countries:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Countries::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -43,6 +49,7 @@ buckaroo_config_creditcards:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Creditcards::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -51,6 +58,7 @@ buckaroo_config_giftcards:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Giftcards::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -59,6 +67,7 @@ buckaroo_edit_giftcard:
     methods: [POST]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Giftcards::editGiftCard'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -67,6 +76,7 @@ buckaroo_remove_giftcard:
     methods: [POST]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Giftcards::removeGiftCard'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -75,6 +85,7 @@ buckaroo_config_orderings:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Orderings::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -83,6 +94,7 @@ buckaroo_config_methodMode:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\PaymentMethodMode::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -91,6 +103,7 @@ buckaroo_config_methods:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\PaymentMethods::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -99,6 +112,7 @@ buckaroo_config_settings:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\Settings::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -107,6 +121,7 @@ buckaroo_config_testCredentials:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\TestCredentialsApi::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true
 
@@ -115,5 +130,6 @@ buckaroo_config_verificationMethods:
     methods: [POST, GET]
     defaults:
         _controller: 'Buckaroo\PrestaShop\Controllers\admin\VerificationMethods::initContent'
+        _legacy_controller: AdminBuckaroo
     options:
         expose: true

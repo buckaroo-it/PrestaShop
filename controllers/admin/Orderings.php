@@ -20,6 +20,9 @@ namespace Buckaroo\PrestaShop\Controllers\admin;
 use Buckaroo\PrestaShop\Src\Entity\BkOrdering;
 use Buckaroo\PrestaShop\Src\Repository\OrderingRepository;
 use Doctrine\ORM\EntityManagerInterface;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
+use Symfony\Component\HttpFoundation\Request;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -39,9 +42,14 @@ class Orderings extends BaseApiController
         $this->orderingRepository = $repository;
     }
 
-    public function initContent()
+    /**
+     * @AdminSecurity("is_granted(request.isMethod('GET') ? 'read' : 'update', 'AdminBuckaroo')")
+     */
+    #[AdminSecurityAttribute("is_granted(request.isMethod('GET') ? 'read' : 'update', 'AdminBuckaroo')")]
+    public function initContent(Request $request)
     {
-        switch ($_SERVER['REQUEST_METHOD']) {
+        // Same method as the permission check above (BTI-1724).
+        switch ($request->getMethod()) {
             case 'GET':
                 return $this->handleGet();
             case 'POST':
