@@ -18,6 +18,8 @@
 namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Service\BuckarooConfigService;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 use Symfony\Component\HttpFoundation\Request;
 
 if (!defined('_PS_VERSION_')) {
@@ -33,6 +35,10 @@ class PaymentMethodMode extends BaseApiController
         $this->configService = $configService;
     }
 
+    /**
+     * @AdminSecurity("is_granted('update', 'AdminBuckaroo')")
+     */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminBuckaroo')")]
     public function initContent(Request $request)
     {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {

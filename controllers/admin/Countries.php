@@ -18,6 +18,8 @@
 namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Repository\CountryRepository;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -32,6 +34,10 @@ class Countries extends BaseApiController
         $this->countryRepository = $countryRepository;
     }
 
+    /**
+     * @AdminSecurity("is_granted('read', 'AdminBuckaroo')")
+     */
+    #[AdminSecurityAttribute("is_granted('read', 'AdminBuckaroo')")]
     public function initContent()
     {
         $countries = $this->countryRepository->getCountries();

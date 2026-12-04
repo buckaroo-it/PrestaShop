@@ -18,6 +18,8 @@
 namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Repository\RawCreditCardsRepository;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -33,8 +35,11 @@ class Creditcards extends BaseApiController
     }
 
     /**
+     * @AdminSecurity("is_granted('read', 'AdminBuckaroo')")
+     *
      * @throws \Exception
      */
+    #[AdminSecurityAttribute("is_granted('read', 'AdminBuckaroo')")]
     public function initContent()
     {
         $creditcards = $this->creditCardsRepository->getCreditCardsFromDB();

@@ -19,6 +19,7 @@ namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Refund\Admin\Provider as RefundProvider;
 use Buckaroo\PrestaShop\Src\Refund\OrderService;
+use Buckaroo\PrestaShop\Src\Refund\RefundableOrder;
 use Buckaroo\PrestaShop\Src\Refund\RefundAmount;
 use Buckaroo\PrestaShop\Src\Refund\RefundSplit;
 use Buckaroo\PrestaShop\Src\Refund\Request\Handler as RefundRequestHandler;
@@ -29,6 +30,8 @@ use Buckaroo\PrestaShop\Src\Repository\RawBuckarooFeeRepository;
 use Buckaroo\PrestaShop\Src\Service\PriceFormatter;
 use PrestaShop\PrestaShop\Core\Domain\Order\Exception\InvalidCancelProductException;
 use PrestaShop\PrestaShop\Core\Localization\Exception\LocalizationException;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -104,12 +107,16 @@ class AdminRefundController extends AbstractController
         $this->refundProvider = $refundProvider;
     }
 
+    /**
+     * @AdminSecurity("is_granted('update', 'AdminOrders')")
+     */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminOrders')")]
     public function refund(Request $request)
     {
         $orderId = $request->get('orderId');
         $refundAmount = $request->get('refundAmount');
 
-        if (!is_scalar($orderId)) {
+        if (!is_scalar($orderId) || (int) $orderId <= 0) {
             return $this->renderError('Invalid value for `orderId`');
         }
 
@@ -117,7 +124,14 @@ class AdminRefundController extends AbstractController
             return $this->renderError('Invalid value for `refundAmount`');
         }
 
-        $order = new \Order($orderId);
+        $order = new \Order((int) $orderId);
+        if (!RefundableOrder::isBuckarooOrder($order)) {
+            return $this->renderError($this->translate('The refund could not be validated. Please reload the page and try again.'));
+        }
+
+        if (!\Configuration::get(Settings::LABEL_REFUND_CONF)) {
+            return $this->renderError($this->translate('Buckaroo refunds are turned off in the module settings.'));
+        }
 
         try {
             $validationError = $this->validateRefundAmount($order, $refundAmount);
@@ -195,13 +209,7 @@ class AdminRefundController extends AbstractController
      */
     private function sendRefundRequests(\Order $order, float $maxRefundAmount): float
     {
-        if (!\Configuration::get(Settings::LABEL_REFUND_CONF)) {
-            $this->orderService->refund($order, $maxRefundAmount);
-
-            return $maxRefundAmount;
-        }
-
-        $chunks = RefundSplit::chunks($this->getBuckarooPayments($order), $maxRefundAmount);
+        $chunks = RefundSplit::chunks(RefundableOrder::payments($order), $maxRefundAmount);
         if ($chunks === []) {
             throw new \Exception('This order has no remaining Buckaroo amount to refund.');
         }
@@ -254,32 +262,22 @@ class AdminRefundController extends AbstractController
     }
 
     /**
-     * Get buckaroo payments
-     *
-     * @param \Order $order
-     *
-     * @return array
-     */
-    private function getBuckarooPayments(\Order $order): array
-    {
-        // Filter payments for only buckaroo requests
-        return $order->getOrderPayments();
-    }
-
-    /**
      * Set or clear the session flag that instructs the partial-refund decorator
      * to include the Buckaroo payment fee in the next PrestaShop partial refund.
+     *
+     * @AdminSecurity("is_granted('update', 'AdminOrders')")
      *
      * @param Request $request
      *
      * @return JsonResponse
      */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminOrders')")]
     public function setRefundFeeFlag(Request $request): JsonResponse
     {
         $orderId = (int) $request->request->get('orderId');
         $include = (bool) $request->request->get('include');
 
-        if (!$orderId) {
+        if ($orderId <= 0 || !RefundableOrder::isBuckarooOrder(new \Order($orderId))) {
             return $this->renderError('Invalid value for `orderId`');
         }
 

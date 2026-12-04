@@ -77,7 +77,7 @@ class Handler
     {
         $order = $this->getOrder($command);
         $chunks = RefundSplit::chunks(
-            $this->getBuckarooPayments($order),
+            RefundableOrder::payments($order),
             $refundSummary->getRefundedAmount() + $extraFeeAmount
         );
 
@@ -101,28 +101,6 @@ class Handler
             $body,
             $order->id
         );
-    }
-
-    /**
-     * Get buckaroo payments
-     *
-     * @param \Order $order
-     *
-     * @return array
-     */
-    private function getBuckarooPayments(\Order $order): array
-    {
-        $buckarooPayments = [];
-        $allPayments = $order->getOrderPayments();
-
-        // Check if the order's module is 'buckaroo3'
-        if ($order->module === 'buckaroo3') {
-            foreach ($allPayments as $payment) {
-                $buckarooPayments[] = $payment;
-            }
-        }
-
-        return $buckarooPayments;
     }
 
     /**
