@@ -1031,7 +1031,7 @@ class BuckarooCommonController extends ModuleFrontController
             }
             // Also on the customer return: answer the push, never redirect it.
             header('HTTP/1.1 503 Service Unavailable');
-            $this->logger->logError('Refund push could not be claimed; Buckaroo sends it again', (string) $th);
+            $this->logger->logError('Refund push could not be claimed; Buckaroo sends it again', $th);
 
             return;
         }
@@ -1057,13 +1057,13 @@ class BuckarooCommonController extends ModuleFrontController
                 // Busy or not stored: let Buckaroo send the push again.
                 $this->releaseReply($claim);
                 header('HTTP/1.1 503 Service Unavailable');
-                $this->logger->logError('Refund push failed; Buckaroo sends it again', (string) $th);
+                $this->logger->logError('Refund push failed; Buckaroo sends it again', $th);
 
                 return;
             }
 
             // An invalid refund push fails the same way every time: log it and acknowledge it.
-            $this->logger->logError('Refund push could not be processed', (string) $th);
+            $this->logger->logError('Refund push could not be processed', $th);
             $this->completeReply($claim);
             echo 'OK';
 

@@ -357,7 +357,10 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             'key' => $customer->secure_key,
             'success' => 'true',
         ]);
-        $this->logger->logDebug('Redirecting to order confirmation', ['url' => $redirectUrl]);
+        $this->logger->logDebug('Redirecting to order confirmation', [
+            'cartId' => $cartId,
+            'orderId' => $id_order,
+        ]);
         Tools::redirect($redirectUrl);
         exit;
     }
