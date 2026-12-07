@@ -22,6 +22,7 @@ if (!defined('_PS_VERSION_')) {
  * 5.5.0 upgrade:
  * - Add the log level setting. Until now every Info entry was written; existing
  *   shops start at Warning, the default for new installations.
+ * - Remove the daily log files older than the retention period (BTI-1725).
  * - Add the push claim table and make the refund record key unique, after merging
  *   duplicate refund records (BTI-1720).
  *
@@ -37,6 +38,9 @@ function upgrade_module_5_5_0($object)
     ) {
         return false;
     }
+
+    require_once dirname(__FILE__) . '/../api/corelogger.php';
+    (new Buckaroo\PrestaShop\Src\Logs\LogFileWriter(CoreLogger::logDirectory()))->prune();
 
     return (new Buckaroo\PrestaShop\Src\Install\PushIdempotencyMigrator())->migrate();
 }

@@ -132,6 +132,25 @@ final class LogLevelTest extends TestCase
         self::assertStringContainsString('info entry', $content);
     }
 
+    public function testUpgradeRemovesExpiredDailyLogFiles(): void
+    {
+        $dir = \CoreLogger::logDirectory();
+        if (!is_dir($dir)) {
+            mkdir($dir, 0777, true);
+        }
+        $expired = $dir . 'api-upgradetest-log-2020-01-01.txt';
+        $recent = $dir . 'api-upgradetest-log-' . date('Y-m-d') . '.txt';
+        $this->files[] = $expired;
+        $this->files[] = $recent;
+        file_put_contents($expired, 'old');
+        file_put_contents($recent, 'new');
+
+        self::assertTrue(upgrade_module_5_5_0(null));
+
+        self::assertFileDoesNotExist($expired);
+        self::assertFileExists($recent);
+    }
+
     public function testSettingsExposeAndStoreTheLogLevel(): void
     {
         $service = new BuckarooSettingsService();

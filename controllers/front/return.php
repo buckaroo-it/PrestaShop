@@ -72,7 +72,11 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
         }
 
         $response = ResponseFactory::getResponse();
-        $this->logger->logDebug('Parse response', $response);
+        $this->logger->logDebug('Parse response', [
+            'invoice' => $response->invoicenumber,
+            'statuscode' => $response->statuscode,
+            'transaction' => $response->transactions,
+        ]);
 
         if ($response->isValid()) {
             $this->logger->logDebug('Response valid');
@@ -333,7 +337,6 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 'invoice' => $response->invoicenumber,
                 'statuscode' => $response->statuscode,
             ]);
-            $this->logger->logDebug('Invalid payment response', $response);
             echo 'Payment response not valid';
             exit;
         }
