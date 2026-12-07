@@ -18,6 +18,8 @@
 namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Klarna\ReservationService;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -45,11 +47,19 @@ class AdminKlarnaReservationController extends AbstractController
         $this->reservationService = $reservationService;
     }
 
+    /**
+     * @AdminSecurity("is_granted('update', 'AdminOrders')")
+     */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminOrders')")]
     public function cancelReservation(Request $request): JsonResponse
     {
         return $this->handle($request, 'cancel');
     }
 
+    /**
+     * @AdminSecurity("is_granted('update', 'AdminOrders')")
+     */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminOrders')")]
     public function extendReservation(Request $request): JsonResponse
     {
         return $this->handle($request, 'extend');
