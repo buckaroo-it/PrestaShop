@@ -41,8 +41,11 @@ final class PushPayload
     /** @var string */
     private $format;
 
-    /** @var array<string,mixed> */
+    /** @var array<string,mixed> the fields as received, for the signature check */
     private $fields;
+
+    /** @var array<string,mixed> the fields as the module reads them */
+    private $values;
 
     /** @var string */
     private $body;
@@ -60,6 +63,7 @@ final class PushPayload
     {
         $this->format = $format;
         $this->fields = $fields;
+        $this->values = $format === self::FORMAT_FORM ? self::normalizeFormFields($fields) : $fields;
         $this->body = $body;
         $this->authHeader = $authHeader;
         $this->uri = $uri;
@@ -128,7 +132,7 @@ final class PushPayload
      */
     public function get(string $key)
     {
-        return $this->fields[$key] ?? null;
+        return $this->values[$key] ?? null;
     }
 
     /**
@@ -139,8 +143,8 @@ final class PushPayload
      */
     public function all(): array
     {
-        return array_filter($this->fields, static function ($key) {
-            return in_array(strtolower(explode('_', (string) $key)[0]), ['brq', 'add', 'cust'], true);
+        return array_filter($this->values, static function ($key) {
+            return self::isReplyField((string) $key);
         }, ARRAY_FILTER_USE_KEY);
     }
 
@@ -175,6 +179,30 @@ final class PushPayload
     public function __debugInfo(): array
     {
         return ['format' => $this->format, 'fields' => array_keys($this->fields)];
+    }
+
+    /**
+     * The SDK compares each form field with HTML entities decoded. Read the
+     * fields the same way, so the module uses the values that were checked.
+     *
+     * @param array<string,mixed> $fields
+     *
+     * @return array<string,mixed>
+     */
+    private static function normalizeFormFields(array $fields): array
+    {
+        foreach ($fields as $key => $value) {
+            if (is_string($value) && self::isReplyField((string) $key)) {
+                $fields[$key] = html_entity_decode($value);
+            }
+        }
+
+        return $fields;
+    }
+
+    private static function isReplyField(string $key): bool
+    {
+        return in_array(strtolower(explode('_', $key)[0]), ['brq', 'add', 'cust'], true);
     }
 
     /**

@@ -601,18 +601,57 @@ class BuckarooCommonController extends ModuleFrontController
     /**
      * PushClaimRepository::CLAIMED when this request processes the reply: it claimed it, or
      * the reply carries no transaction key to claim (a data request reply), as before BTI-1720.
-     * PROCESSED or IN_PROGRESS otherwise.
+     * PROCESSED for a transaction key that is not in Buckaroo's format: such a reply is not
+     * processed. PROCESSED or IN_PROGRESS otherwise.
      *
      * @param array{0:string,1:int,2:string} $claim
      */
     protected function claimReply(array $claim): string
     {
-        $claims = $this->pushClaims();
-        if (!$claims->isClaimable($claim[0], $claim[2])) {
+        if ($claim[0] === '') {
             return PushClaimRepository::CLAIMED;
         }
 
+        $claims = $this->pushClaims();
+        if (!$claims->isClaimable($claim[0], $claim[2])) {
+            if (isset($this->logger)) {
+                $this->logger->logInfo('Reply with an unexpected transaction key format not processed');
+            }
+
+            return PushClaimRepository::PROCESSED;
+        }
+
         return $claims->claim($claim[0], $claim[1], $claim[2]);
+    }
+
+    /**
+     * Whether a reply belongs to the order found for its cart: its invoice carries the
+     * order reference, or it is a giftcard reply for a transaction stored on that cart.
+     */
+    protected function isReplyForOrder($response, Order $order): bool
+    {
+        $reference = (string) $response->getReferenceId();
+        if ($reference !== '' && $reference === (string) $order->reference) {
+            return true;
+        }
+
+        return $this->isGiftcardPushForOrder($response, $order);
+    }
+
+    /**
+     * Giftcard invoices (gc_<time>_<cart>) are created before the order exists, so they
+     * never carry the order reference. Accept them only for a transaction stored on that cart.
+     */
+    protected function isGiftcardPushForOrder($response, Order $order): bool
+    {
+        if (!BuckarooPaymentStatus::isGiftcardReference((string) $response->getReferenceId())) {
+            return false;
+        }
+
+        return (new BuckarooGroupTransactionService())->hasTransaction(
+            (int) $order->id_cart,
+            (string) $response->transactions
+        );
     }
 
     /**

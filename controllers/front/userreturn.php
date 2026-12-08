@@ -102,7 +102,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
      */
     private function handleIdinReturn(IdinResponse $response): void
     {
-        if ($response->storeCustomerVerification() && Tools::getValue('brq_SERVICE_idin_IsEighteenOrOlder') === 'True') {
+        if ($response->storeCustomerVerification() && $response->getPushValue('brq_SERVICE_idin_IsEighteenOrOlder') === 'True') {
             $this->logger->logInfo('iDIN verification stored on return');
             Tools::redirect($this->context->link->getPageLink('order', true, null, ['step' => 3]));
             exit;
@@ -164,6 +164,18 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             if ($response->hasSucceeded()) {
                 if ($cartId <= 0 || $id_order <= 0) {
                     $this->logger->logError('Missing cart/order on successful return', [
+                        'cartId' => $cartId,
+                        'orderId' => $id_order,
+                    ]);
+                    $this->redirectToCheckoutError(
+                        $this->module->l('Your payment was received, but the order could not be loaded. Please contact the shop.')
+                    );
+
+                    return;
+                }
+
+                if (!$this->isReplyForOrder($response, new Order($id_order))) {
+                    $this->logger->logError('Return does not match the order of its cart', [
                         'cartId' => $cartId,
                         'orderId' => $id_order,
                     ]);
