@@ -42,5 +42,8 @@ function upgrade_module_5_5_0($object)
     require_once dirname(__FILE__) . '/../api/corelogger.php';
     (new Buckaroo\PrestaShop\Src\Logs\LogFileWriter(CoreLogger::logDirectory()))->prune();
 
+    // The Google Pay "Merchant name" setting was removed; the Google Pay sheet shows the shop name.
+    (new Buckaroo\PrestaShop\Src\Install\GooglePayMerchantNameRemover())->remove();
+
     return (new Buckaroo\PrestaShop\Src\Install\PushIdempotencyMigrator())->migrate();
 }
