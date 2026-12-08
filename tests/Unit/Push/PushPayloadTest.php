@@ -266,6 +266,76 @@ class PushPayloadTest extends TestCase
         $this->assertSame(['brq_statuscode' => '190', 'ADD_cid' => '5', 'cust_note' => 'x'], $payload->all());
     }
 
+    public function testFormFieldsAreReadAsTheSignatureCheckReadsThem(): void
+    {
+        $fields = [
+            'brq_invoicenumber' => 'ABCDEF&#95;42',
+            'brq_statuscode' => '190',
+            'brq_statusmessage' => 'Paid &amp; confirmed',
+            'brq_transactions' => '5340604668D74435AA344E1428ED1292',
+            'ADD_note' => 'caf&eacute;',
+        ];
+        $fields['brq_signature'] = $this->signForm($fields);
+        $fields['controller'] = 'a&amp;b';
+
+        $payload = PushPayload::fromForm($fields);
+
+        $this->assertTrue($payload->isSignatureValid($this->config()));
+        $this->assertSame('ABCDEF_42', $payload->get('brq_invoicenumber'));
+        $this->assertSame('Paid & confirmed', $payload->get('brq_statusmessage'));
+        $this->assertSame('café', $payload->get('ADD_note'));
+        $this->assertSame('ABCDEF_42', $payload->all()['brq_invoicenumber']);
+        $this->assertSame('a&amp;b', $payload->get('controller'), 'shop parameters are left as received');
+    }
+
+    public function testFormFieldsWithoutEntitiesAreReadUnchanged(): void
+    {
+        $fields = ['brq_invoicenumber' => 'ABCDEF_42', 'brq_statuscode' => '190'];
+        $fields['brq_signature'] = $this->signForm($fields);
+
+        $payload = PushPayload::fromForm($fields);
+
+        $this->assertTrue($payload->isSignatureValid($this->config()));
+        $this->assertSame('ABCDEF_42', $payload->get('brq_invoicenumber'));
+    }
+
+    public function testCartIdIsTakenFromTheCheckedInvoice(): void
+    {
+        $fields = ['brq_invoicenumber' => 'ABCDEF_4&#50;', 'brq_statuscode' => '190'];
+        $fields['brq_signature'] = $this->signForm($fields);
+
+        $payload = PushPayload::fromForm($fields);
+        $this->assertTrue($payload->isSignatureValid($this->config()));
+
+        [$cartId, $reference] = \Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus::parseInvoice((string) $payload->get('brq_invoicenumber'));
+        $this->assertSame(42, $cartId);
+        $this->assertSame('ABCDEF', $reference);
+    }
+
+    /**
+     * Same signing scheme as the SDK form reply check.
+     *
+     * @param array<string,string> $fields
+     */
+    private function signForm(array $fields): string
+    {
+        $fields = array_filter($fields, static function ($key) {
+            $key = strtolower((string) $key);
+
+            return $key !== 'brq_signature' && in_array(explode('_', $key)[0], ['brq', 'add', 'cust'], true);
+        }, ARRAY_FILTER_USE_KEY);
+        uksort($fields, static function ($a, $b): int {
+            return strcmp(strtolower((string) $a), strtolower((string) $b));
+        });
+
+        $string = '';
+        foreach ($fields as $key => $value) {
+            $string .= $key . '=' . html_entity_decode($value);
+        }
+
+        return sha1($string . JsonPushFixtures::SECRET_KEY);
+    }
+
     private function config(): \Buckaroo\Config\Config
     {
         return new \Buckaroo\Config\DefaultConfig(JsonPushFixtures::WEBSITE_KEY, JsonPushFixtures::SECRET_KEY);

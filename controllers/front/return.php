@@ -24,7 +24,6 @@ use Buckaroo\PrestaShop\Src\Refund\KlarnaTransactionKey;
 use Buckaroo\PrestaShop\Src\Repository\RawBuckarooFeeRepository;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
-use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 
 include_once __DIR__ . '/../../api/paymentmethods/responsefactory.php';
 include_once __DIR__ . '/../../api/corelogger.php';
@@ -476,22 +475,6 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 return;
             }
         }
-    }
-
-    /**
-     * Giftcard invoices (gc_<time>_<cart>) are created before the order exists, so they
-     * never carry the order reference. Accept them only for a transaction stored on that cart.
-     */
-    private function isGiftcardPushForOrder($response, Order $order): bool
-    {
-        if (!BuckarooPaymentStatus::isGiftcardReference((string) $response->getReferenceId())) {
-            return false;
-        }
-
-        return (new BuckarooGroupTransactionService())->hasTransaction(
-            (int) $order->id_cart,
-            (string) $response->transactions
-        );
     }
 
     /**
