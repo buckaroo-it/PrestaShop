@@ -58,6 +58,10 @@ class GooglePayMerchantNameRemover
 
         $removed = 0;
         foreach ($rows as $row) {
+            if (!isset($row['id'], $row['value'])) {
+                continue;
+            }
+
             $config = json_decode((string) $row['value'], true);
             if (!is_array($config) || !array_key_exists(ExpressSettings::REMOVED_KEY_MERCHANT_NAME, $config)) {
                 continue;

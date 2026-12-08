@@ -47,7 +47,7 @@ final class ExpressSettings extends AbstractExpressSettings
     /** Google merchant ID (Google Pay & Wallet Console); required for live payments. */
     public const KEY_GOOGLE_MERCHANT_ID = 'merchantId';
     /**
-     * Merchant name setting removed in 5.4.0 (BTI-2009): the Google Pay sheet shows
+     * Merchant name setting removed in 5.5.0 (BTI-2009): the Google Pay sheet shows
      * the shop name. Saving the settings drops a value stored by older versions.
      */
     public const REMOVED_KEY_MERCHANT_NAME = 'merchantName';
