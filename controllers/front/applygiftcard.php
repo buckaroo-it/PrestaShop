@@ -22,6 +22,7 @@ include_once __DIR__ . '/common.php';
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 use Buckaroo\PrestaShop\Src\Service\CartOrderLock;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -43,12 +44,12 @@ class Buckaroo3ApplygiftcardModuleFrontController extends BuckarooCommonControll
     public function __construct()
     {
         parent::__construct();
-        $this->logger = new CoreLogger(CoreLogger::INFO, 'applygiftcard');
+        $this->logger = new CoreLogger('applygiftcard');
     }
 
     public function postProcess()
     {
-        $this->logger->logInfo('Apply Giftcard – start');
+        $this->logger->logDebug('Apply Giftcard – start');
 
         $cart = $this->context->cart;
 
@@ -93,6 +94,19 @@ class Buckaroo3ApplygiftcardModuleFrontController extends BuckarooCommonControll
         $currency = $this->context->currency;
         $cartTotal = (float) $cart->getOrderTotal(true, Cart::BOTH);
         $groupTransactionService = new BuckarooGroupTransactionService();
+
+        // A giftcard charged in another currency does not count towards this cart (BTI-1718).
+        $otherCurrency = $groupTransactionService->getOtherGiftcardCurrency((int) $cart->id);
+        if ($otherCurrency !== null) {
+            $this->logger->logError('Giftcard of cart ' . (int) $cart->id . ' was charged in ' . $otherCurrency);
+            $this->redirectWithError(sprintf(
+                $this->module->l('A giftcard on this order was paid in %s. Please switch the shop currency back to %s to complete your order.'),
+                $otherCurrency,
+                $otherCurrency
+            ));
+
+            return;
+        }
         $alreadyPaid = $groupTransactionService->getAlreadyPaid((int) $cart->id);
         $amountToCharge = $groupTransactionService->getRemainingAmount((int) $cart->id, $cartTotal);
 
@@ -202,7 +216,7 @@ class Buckaroo3ApplygiftcardModuleFrontController extends BuckarooCommonControll
             $groupTransaction
         );
 
-        $this->logger->logInfo('Giftcard response', [
+        $this->logger->logDebug('Giftcard response', [
             'status' => $statusCode,
             'outcome' => $outcome,
             'applied' => $appliedAmount,
@@ -375,10 +389,11 @@ class Buckaroo3ApplygiftcardModuleFrontController extends BuckarooCommonControll
 
     private function redirectWithError(string $msg): void
     {
-        Tools::redirect($this->context->link->getPageLink('order', null, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]));
+        Tools::redirect($this->context->link->getPageLink(
+            'order',
+            null,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, $msg)
+        ));
     }
 }

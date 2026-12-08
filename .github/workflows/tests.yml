@@ -53,6 +53,22 @@ jobs:
       - name: Run unit tests
         run: vendor/bin/phpunit --configuration phpunit.xml --no-coverage --colors=always
 
+  js-tests:
+    name: Storefront script tests (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Node's built-in test runner; the tests need no npm packages.
+      - name: Run storefront script tests
+        run: node --test tests/js/*.test.js
+
   coding-standards:
     name: Coding standards (PHP CS Fixer, PrestaShop ruleset)
     runs-on: ubuntu-latest

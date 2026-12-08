@@ -19,7 +19,7 @@ require_once dirname(__FILE__) . '/../abstract.php';
 require_once _PS_ROOT_DIR_ . '/modules/buckaroo3/vendor/autoload.php';
 
 use Buckaroo\BuckarooClient;
-use Buckaroo\Handlers\Reply\ReplyHandler;
+use Buckaroo\PrestaShop\Src\Push\PushPayload;
 use Buckaroo\PrestaShop\Src\Repository\RawTransactionModeRepository;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 use Buckaroo\PrestaShop\Src\Service\GatewayEnvironment;
@@ -53,23 +53,30 @@ abstract class Response extends BuckarooAbstract
     public $brq_relatedtransaction_partialpayment;
     public $brq_relatedtransaction_refund;
     public $transactions;
+    public $consumerMessage;
     public $parameterError;
     protected ?TransactionResponse $response = null;
+    protected ?PushPayload $payload = null;
     protected $logger;
 
-    public function __construct(?TransactionResponse $response = null)
+    /**
+     * @param PushPayload|null $payload the push or return to read; the current request when null
+     */
+    public function __construct(?TransactionResponse $response = null, ?PushPayload $payload = null)
     {
-        $this->logger = new CoreLogger(CoreLogger::INFO, 'response');
-        $this->logger->logInfo("\n\n\n\n***************** Response start ***********************");
+        $this->logger = new CoreLogger('response');
+        $this->logger->logDebug("\n\n\n\n***************** Response start ***********************");
 
         if ($response) {
             $this->response = $response;
-            $this->logger->logInfo('Response object provided directly');
+            $this->logger->logDebug('Response object provided directly');
+            $this->parseResponseObject();
         } else {
+            $this->payload = $payload ?? PushPayload::fromRequest();
             $this->isPush = $this->isPushRequest();
-            $this->logger->logInfo(
+            $this->logger->logDebug(
                 $this->isPush
-                    ? 'Response determined to be a push/return request'
+                    ? 'Response determined to be a push/return request (' . ($this->payload->isJson() ? 'JSON' : 'form') . ')'
                     : 'Response has no brq_statuscode (not a push/return payload)'
             );
             $this->parsePushRequest();
@@ -84,33 +91,33 @@ abstract class Response extends BuckarooAbstract
     private function parsePushRequest()
     {
         if (!$this->isPushRequest()) {
-            $this->logger->logInfo('Not a push request');
+            $this->logger->logDebug('Not a push request');
 
             return false;
         }
 
-        $this->payment = $this->setPostVariable('brq_payment');
-        if (Tools::getValue('brq_payment_method')) {
-            $this->payment_method = $this->getPaymentCode(Tools::getValue('brq_payment_method'));
-        } elseif (Tools::getValue('brq_transaction_method')) {
-            $this->payment_method = $this->getPaymentCode(Tools::getValue('brq_transaction_method'));
+        $this->payment = $this->getPushValue('brq_payment');
+        if ($this->getPushValue('brq_payment_method')) {
+            $this->payment_method = $this->getPaymentCode((string) $this->getPushValue('brq_payment_method'));
+        } elseif ($this->getPushValue('brq_transaction_method')) {
+            $this->payment_method = $this->getPaymentCode((string) $this->getPushValue('brq_transaction_method'));
         }
-        $this->statuscode = $this->setPostVariable('brq_statuscode');
-        $this->statusmessage = $this->setPostVariable('brq_statusmessage');
-        $this->statuscode_detail = $this->setPostVariable('brq_statuscode_detail');
-        $this->brq_relatedtransaction_partialpayment = $this->setPostVariable('brq_relatedtransaction_partialpayment');
-        $this->brq_transaction_type = $this->setPostVariable('brq_transaction_type');
-        $this->brq_relatedtransaction_refund = $this->setPostVariable('brq_relatedtransaction_refund');
-        $this->invoice = $this->setPostVariable('brq_invoicenumber');
-        $this->invoicenumber = $this->setPostVariable('brq_invoicenumber');
-        $this->amount = $this->setPostVariable('brq_amount');
-        $this->amount_credit = $this->setPostVariable('brq_amount_credit');
-        $this->currency = $this->setPostVariable('brq_currency');
-        $this->test = $this->setPostVariable('brq_test');
-        $this->timestamp = $this->setPostVariable('brq_timestamp');
-        $this->transactions = $this->setPostVariable('brq_transactions');
+        $this->statuscode = $this->getPushValue('brq_statuscode');
+        $this->statusmessage = $this->getPushValue('brq_statusmessage');
+        $this->statuscode_detail = $this->getPushValue('brq_statuscode_detail');
+        $this->brq_relatedtransaction_partialpayment = $this->getPushValue('brq_relatedtransaction_partialpayment');
+        $this->brq_transaction_type = $this->getPushValue('brq_transaction_type');
+        $this->brq_relatedtransaction_refund = $this->getPushValue('brq_relatedtransaction_refund');
+        $this->invoice = $this->getPushValue('brq_invoicenumber');
+        $this->invoicenumber = $this->getPushValue('brq_invoicenumber');
+        $this->amount = $this->getPushValue('brq_amount');
+        $this->amount_credit = $this->getPushValue('brq_amount_credit');
+        $this->currency = $this->getPushValue('brq_currency');
+        $this->test = $this->getPushValue('brq_test');
+        $this->timestamp = $this->getPushValue('brq_timestamp');
+        $this->transactions = $this->getPushValue('brq_transactions');
 
-        $this->logger->logInfo('Parsed push request', [
+        $this->logger->logDebug('Parsed push request', [
             'statuscode' => $this->statuscode,
             'statusmessage' => $this->statusmessage,
             'amount' => $this->amount,
@@ -123,6 +130,54 @@ abstract class Response extends BuckarooAbstract
             $this->status = $responseArray['status'];
             $this->message = $responseArray['message'];
         }
+    }
+
+    /**
+     * Fill the public reply fields from a direct transaction response, the way
+     * parsePushRequest() fills them from a push or return.
+     */
+    protected function parseResponseObject(): void
+    {
+        $data = $this->response->data();
+        if (!is_array($data)) {
+            return;
+        }
+
+        $service = $data['Services'][0]['Name'] ?? ($data['ServiceCode'] ?? null);
+        if (is_string($service) && $service !== '') {
+            $this->payment_method = $this->getPaymentCode($service);
+        }
+
+        $this->transactions = $this->scalarOrNull($data['Key'] ?? null);
+        $this->invoice = $this->scalarOrNull($data['Invoice'] ?? null);
+        $this->invoicenumber = $this->invoice;
+        $this->amount = $this->scalarOrNull($data['AmountDebit'] ?? null);
+        $this->currency = $this->scalarOrNull($data['Currency'] ?? null);
+
+        // brq_statusmessage of a push carries the sub code text; fall back to the code text.
+        $statusMessage = $this->scalarOrNull($data['Status']['SubCode']['Description'] ?? null);
+        if ($statusMessage === null || $statusMessage === '') {
+            $statusMessage = $this->scalarOrNull($data['Status']['Code']['Description'] ?? null);
+        }
+        $this->statusmessage = $statusMessage;
+
+        if (isset($data['ConsumerMessage']) && is_array($data['ConsumerMessage'])) {
+            $this->consumerMessage = $data['ConsumerMessage'];
+        }
+
+        $statusCode = (int) ($data['Status']['Code']['Code'] ?? 0);
+        if (isset($this->responseCodes[$statusCode])) {
+            $this->status = $this->responseCodes[$statusCode]['status'];
+            $this->message = $this->responseCodes[$statusCode]['message'];
+        }
+    }
+
+    /**
+     * @param mixed $value
+     */
+    private function scalarOrNull($value): ?string
+    {
+        return is_scalar($value) ? (string) $value : null;
     }
 
     public function isSuccess(): bool
@@ -162,7 +217,23 @@ abstract class Response extends BuckarooAbstract
 
     private function isPushRequest(): bool
     {
-        return (bool) Tools::getValue('brq_statuscode');
+        return $this->payload !== null && (bool) $this->payload->get('brq_statuscode');
+    }
+
+    /**
+     * A field of the push or return by its form name (brq_*, ADD_*), whether
+     * Buckaroo sent the push as form fields or as JSON. Null when absent.
+     *
+     * @return mixed|null
+     */
+    public function getPushValue(string $key)
+    {
+        return $this->payload !== null ? $this->payload->get($key) : null;
+    }
+
+    public function getPushPayload(): ?PushPayload
+    {
+        return $this->payload;
     }
 
     public function getServiceParameters()
@@ -213,22 +284,29 @@ abstract class Response extends BuckarooAbstract
             if ($this->isPush) {
                 $buckaroo = new BuckarooClient(Configuration::get('BUCKAROO_MERCHANT_KEY'), Configuration::get('BUCKAROO_SECRET_KEY'));
                 try {
-                    // Customer return may arrive as GET; push is usually POST. POST wins.
-                    $data = Tools::getAllValues();
-                    $reply_handler = new ReplyHandler($buckaroo->client()->config(), $data);
-                    $reply_handler->validate();
-                    $this->validated = $reply_handler->isValid() && $this->isPushFromStartedGateway();
-                    $this->logger->logInfo('Push request validation status', ['validated' => $this->validated]);
+                    $this->validated = $this->payload->isSignatureValid($buckaroo->client()->config())
+                        && $this->isPushFromStartedGateway();
+                    $this->logValidation('Push request validation status');
                 } catch (Throwable $e) {
                     $this->logger->logError('Push request validation failed', ['exception' => $e->getMessage()]);
                 }
             } elseif ($this->response) {
                 $this->validated = !$this->response->isValidationFailure() && $this->isResponseFromRequestedGateway();
-                $this->logger->logInfo('Response validation status', ['validated' => $this->validated]);
+                $this->logValidation('Response validation status');
             }
         }
 
         return $this->validated;
+    }
+
+    /** A valid reply is routine (Debug); a rejected one is worth a Warning. */
+    private function logValidation(string $message): void
+    {
+        if ($this->validated) {
+            $this->logger->logDebug($message, ['validated' => true]);
+        } else {
+            $this->logger->logWarn($message, ['validated' => false]);
+        }
     }
 
     /**
@@ -287,7 +365,7 @@ abstract class Response extends BuckarooAbstract
             try {
                 if ($this->isValid()) {
                     if ($this->isPendingProcessing() || $this->isAwaitingConsumer() || $this->isWaitingOnUserInput() || $this->isSuccess()) {
-                        $this->logger->logInfo('Response has succeeded');
+                        $this->logger->logDebug('Response has succeeded');
 
                         return true;
                     }
@@ -296,12 +374,12 @@ abstract class Response extends BuckarooAbstract
                 $this->logger->logError('Exception while checking success', ['exception' => $e->getMessage()]);
             }
         } elseif (in_array($this->status, [self::BUCKAROO_PENDING_PAYMENT, self::BUCKAROO_SUCCESS])) {
-            $this->logger->logInfo('Response status indicates success');
+            $this->logger->logDebug('Response status indicates success');
 
             return true;
         }
 
-        $this->logger->logInfo('Response has not succeeded');
+        $this->logger->logDebug('Response has not succeeded');
 
         return false;
     }
@@ -343,11 +421,6 @@ abstract class Response extends BuckarooAbstract
     public function getResponse(): ?TransactionResponse
     {
         return $this->response;
-    }
-
-    private function setPostVariable($key)
-    {
-        return Tools::getValue($key) ?? null;
     }
 
     public function getCartIdAndReferenceId($show = false)

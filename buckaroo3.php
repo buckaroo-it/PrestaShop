@@ -48,6 +48,7 @@ use Buckaroo\PrestaShop\Src\Service\BuckarooFeeCalculator;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooIdinService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\DeferredOrderConfirmation;
 use Buckaroo\PrestaShop\Src\Service\PaymentLabelResolver;
 use Buckaroo\PrestaShop\Src\Service\PriceFormatter;
@@ -128,7 +129,7 @@ class Buckaroo3 extends PaymentModule
 
     private function initializeLogger()
     {
-        $this->logger = new CoreLogger(CoreLogger::INFO, '');
+        $this->logger = new CoreLogger('');
     }
 
     /**
@@ -884,8 +885,9 @@ class Buckaroo3 extends PaymentModule
             if ($cart) {
                 $cartTotal = (float) $cart->getOrderTotal(true, Cart::BOTH);
                 $alreadyPaidData['cartTotal'] = $cartTotal;
-                $alreadyPaidData['alreadyPaid'] = $this->getGiftcardAlreadyPaid($cart);
-                $alreadyPaidData['remainingAmount'] = $this->getGiftcardRemainingAmount($cart);
+                $giftcardAmounts = $this->getGiftcardCheckoutAmounts($cart);
+                $alreadyPaidData['alreadyPaid'] = $giftcardAmounts['already_paid'];
+                $alreadyPaidData['remainingAmount'] = $giftcardAmounts['remaining'];
                 $alreadyPaidData['giftcardItems'] = $this->getGiftcardDisplayItems($cart);
             }
         } catch (Exception $e) {
@@ -1054,8 +1056,13 @@ class Buckaroo3 extends PaymentModule
             $this->ensureBuckarooJsLoaded();
         }
 
-        if (Tools::getValue('controller') === 'order' && Tools::getValue('buckaroo_error')) {
-            $msg = urldecode((string) Tools::getValue('buckaroo_error_msg'));
+        $errorCode = (string) Tools::getValue(CheckoutErrorNotice::QUERY_PARAMETER);
+        if (Tools::getValue('controller') === 'order' && $errorCode !== '') {
+            $msg = CheckoutErrorNotice::resolve(
+                $this->context->cookie,
+                $errorCode,
+                $this->l('Your payment was unsuccessful. Please try again or choose another payment method.')
+            );
             Media::addJsDef(['buckaroo_error_msg' => $msg]);
 
             $this->context->controller->registerJavascript(
@@ -1197,7 +1204,7 @@ class Buckaroo3 extends PaymentModule
             if (!$cart instanceof Cart
                 || !Validate::isLoadedObject($cart)
                 || (int) $cart->nbProducts() <= 0
-                || $this->getGiftcardAlreadyPaid($cart) > 0
+                || $this->hasGiftcardOnCart($cart)
             ) {
                 return false;
             }
@@ -1461,12 +1468,28 @@ class Buckaroo3 extends PaymentModule
             return '';
         }
 
-        $alreadyPaid = $this->getGiftcardAlreadyPaid($cart);
+        $giftcardAmounts = $this->getGiftcardCheckoutAmounts($cart);
+        if ($giftcardAmounts['other_currency'] !== null) {
+            // A giftcard was paid in another currency: ask to switch back instead of
+            // showing amounts of that currency (BTI-1718).
+            $this->context->smarty->assign([
+                'buckarooAlreadyPaid' => 0,
+                'buckarooGiftcardCurrencyNotice' => sprintf(
+                    $this->l('A giftcard on this order was paid in %s. Please switch the shop currency back to %s to complete your order.'),
+                    $giftcardAmounts['other_currency'],
+                    $giftcardAmounts['other_currency']
+                ),
+            ]);
+
+            return $this->display(__FILE__, 'views/templates/hook/already-paid.tpl');
+        }
+
+        $alreadyPaid = $giftcardAmounts['already_paid'];
         if ($alreadyPaid <= 0) {
             return '';
         }
 
-        $remainingAmount = $this->getGiftcardRemainingAmount($cart);
+        $remainingAmount = $giftcardAmounts['remaining'];
         $displayItems = $this->getGiftcardDisplayItems($cart);
 
         $priceFormatter = $this->getPriceFormatter();
@@ -1488,53 +1511,40 @@ class Buckaroo3 extends PaymentModule
     }
 
     /**
-     * Get the total amount already paid via gift card(s) for the current cart.
-     * Prefers the DB (persistent across page loads) with a cookie fallback for
-     * the brief window between applygiftcard redirect and the next page load.
-     * Returns 0.0 on any failure so callers never receive an exception.
+     * Giftcard amounts for checkout (see BuckarooGroupTransactionService::checkoutAmounts()).
+     * The session amounts cover the moment between applying a giftcard and the next page
+     * load. On any failure the session amounts are returned, so callers never receive an
+     * exception.
      *
-     * @param Cart $cart
-     *
-     * @return float
+     * @return array{already_paid: float, remaining: float, other_currency: string|null}
      */
-    private function getGiftcardAlreadyPaid(Cart $cart): float
+    private function getGiftcardCheckoutAmounts(Cart $cart): array
     {
+        $sessionAlreadyPaid = (float) ($this->context->cookie->buckaroo_giftcard_applied ?? 0);
+        $sessionRemaining = (float) ($this->context->cookie->buckaroo_giftcard_remainder ?? 0);
+
         try {
-            $service = new BuckarooGroupTransactionService();
-            $dbAmount = $service->getAlreadyPaid((int) $cart->id);
-            if ($dbAmount > 0) {
-                return $dbAmount;
-            }
+            return (new BuckarooGroupTransactionService())->checkoutAmounts(
+                (int) $cart->id,
+                (float) $cart->getOrderTotal(true, Cart::BOTH),
+                $sessionAlreadyPaid,
+                $sessionRemaining
+            );
         } catch (Exception $e) {
-            $this->logger->logError('getGiftcardAlreadyPaid: ' . $e->getMessage());
+            $this->logger->logError('getGiftcardCheckoutAmounts: ' . $e->getMessage());
         }
 
-        return (float) ($this->context->cookie->buckaroo_giftcard_applied ?? 0);
+        return ['already_paid' => $sessionAlreadyPaid, 'remaining' => $sessionRemaining, 'other_currency' => null];
     }
 
     /**
-     * Get the remaining amount to pay after gift card deductions.
-     * Returns the cookie value (or 0) on any failure.
-     *
-     * @param Cart $cart
-     *
-     * @return float
+     * Whether a giftcard was applied to the cart, also one paid in another currency.
      */
-    private function getGiftcardRemainingAmount(Cart $cart): float
+    private function hasGiftcardOnCart(Cart $cart): bool
     {
-        try {
-            $service = new BuckarooGroupTransactionService();
-            $dbAmount = $service->getAlreadyPaid((int) $cart->id);
-            if ($dbAmount > 0) {
-                $cartTotal = (float) $cart->getOrderTotal(true, Cart::BOTH);
+        $amounts = $this->getGiftcardCheckoutAmounts($cart);
 
-                return $service->getRemainingAmount((int) $cart->id, $cartTotal);
-            }
-        } catch (Exception $e) {
-            $this->logger->logError('getGiftcardRemainingAmount: ' . $e->getMessage());
-        }
-
-        return (float) ($this->context->cookie->buckaroo_giftcard_remainder ?? 0);
+        return $amounts['already_paid'] > 0 || $amounts['other_currency'] !== null;
     }
 
     /**

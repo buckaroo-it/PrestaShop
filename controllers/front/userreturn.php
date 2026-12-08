@@ -18,7 +18,9 @@ include_once __DIR__ . '/../../api/paymentmethods/responsefactory.php';
 include_once __DIR__ . '/../../api/corelogger.php';
 include_once __DIR__ . '/common.php';
 
+use Buckaroo\PrestaShop\Src\Push\CreditReply;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
 
 if (!defined('_PS_VERSION_')) {
@@ -47,7 +49,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
     public function __construct()
     {
         parent::__construct();
-        $this->logger = new CoreLogger(CoreLogger::INFO, 'userreturn');
+        $this->logger = new CoreLogger('userreturn');
     }
 
     public function init()
@@ -66,7 +68,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
      */
     public function initContent()
     {
-        $this->logger->logInfo("\n\n\n\n***************** User return start ***********************");
+        $this->logger->logDebug("\n\n\n\n***************** User return start ***********************");
 
         try {
             $state = (string) Tools::getValue(self::STATE_PARAMETER);
@@ -118,7 +120,23 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
     private function handleReturn($response): void
     {
         if ($response->isValid()) {
-            $this->logger->logInfo('Payment request succeeded');
+            // A refund reply never completes an order (BTI-1720). Refunds started before
+            // 5.5.0 still send their pushes here: handle them like the push controller does.
+            if (CreditReply::matches($response->brq_relatedtransaction_refund, $response->amount_credit)) {
+                $this->logger->logInfo('Credit reply on the customer return; no order completion', [
+                    'transaction' => $response->transactions,
+                    'statuscode' => $response->getStatusCodeValue(),
+                ]);
+                if ($response->brq_relatedtransaction_refund != null) {
+                    $refundOrderId = (int) Order::getIdByCartId((int) $response->getCartId());
+                    $this->handleRefundPush($refundOrderId > 0 ? new Order($refundOrderId) : null, $response);
+                } else {
+                    echo 'OK';
+                }
+                exit;
+            }
+
+            $this->logger->logDebug('Payment request succeeded');
 
             if (!empty($response->payment_method)
                 && ($response->payment_method == 'paypal')
@@ -131,7 +149,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
             $cartId = (int) $response->getCartId();
             $id_order = $cartId > 0 ? (int) Order::getIdByCartId($cartId) : 0;
-            $this->logger->logInfo('Update the order', 'Order ID: ' . $id_order);
+            $this->logger->logDebug('Update the order', 'Order ID: ' . $id_order);
 
             $attempt = $this->findPaymentAttempt($response);
             if ($attempt !== null && $response->hasSucceeded()) {
@@ -339,7 +357,10 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             'key' => $customer->secure_key,
             'success' => 'true',
         ]);
-        $this->logger->logInfo('Redirecting to order confirmation', ['url' => $redirectUrl]);
+        $this->logger->logDebug('Redirecting to order confirmation', [
+            'cartId' => $cartId,
+            'orderId' => $id_order,
+        ]);
         Tools::redirect($redirectUrl);
         exit;
     }
@@ -363,7 +384,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
     private function redirectWithState(int $cartId, string $outcome, string $msg = ''): void
     {
-        $this->logger->logInfo('Return without session cookie; continuing with a signed state', [
+        $this->logger->logDebug('Return without session cookie; continuing with a signed state', [
             'cartId' => $cartId,
             'outcome' => $outcome,
         ]);
@@ -386,18 +407,18 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
     private function redirectToCheckoutError(string $msg): void
     {
-        try {
-            $this->context->cookie->__set('buckaroo_error_msg', $msg);
-            $this->context->cookie->write();
-        } catch (Throwable $e) {
-            // Continue with query-string fallback.
+        if ($this->withoutSession) {
+            // The cookie cannot be written in this request: pass the message on to the
+            // same-site request, which stores it. No cart id: no cart is restored there.
+            $this->redirectWithState(0, ReturnStateSigner::OUTCOME_FAILURE, $msg);
         }
 
-        Tools::redirect($this->context->link->getPageLink('order', true, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]));
+        Tools::redirect($this->context->link->getPageLink(
+            'order',
+            true,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, $msg)
+        ));
         exit;
     }
 

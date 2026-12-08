@@ -14,50 +14,55 @@
  *  @copyright Copyright (c) Buckaroo B.V.
  *  @license   http://opensource.org/licenses/afl-3.0.php  Academic Free License (AFL 3.0)
  */
+use Buckaroo\PrestaShop\Src\Logs\LogContext;
+use Buckaroo\PrestaShop\Src\Logs\LogFileWriter;
+use Buckaroo\PrestaShop\Src\Logs\LogLevel;
+
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
 class CoreLogger
 {
-    // put your code here
-
-    public const DEBUG = '0';
-    public const INFO = '1';
-    public const WARN = '2';
-    public const ERROR = '3';
+    public const DEBUG = LogLevel::DEBUG;
+    public const INFO = LogLevel::INFO;
+    public const WARN = LogLevel::WARNING;
+    public const ERROR = LogLevel::ERROR;
 
     public const LOG = true;
 
     /** Log directory below the shop root, outside the public module directory. */
     public const LOG_DIR = '/var/logs/buckaroo3/';
 
-    public static $log_level = [
-        self::DEBUG => 'Debug',
-        self::INFO => 'Info',
-        self::WARN => 'Warning',
-        self::ERROR => 'Error',
-    ];
-    private $level = self::DEBUG;
+    public static $log_level = LogLevel::LABELS;
+    private $level = LogLevel::DEFAULT_LEVEL;
     private $filename = 'logger';
     private $logtype = 'api';
 
-    public function __construct($level, $filename = 'logger')
+    /**
+     * @param string $filename part of the log file name, e.g. "return" for api-return-log-<date>.txt
+     * @param string|int|null $level lowest level to write; null uses the level set in the module settings
+     */
+    public function __construct($filename = 'logger', $level = null)
     {
-        $this->level = $level;
-        $this->filename = $filename;
+        $this->filename = (string) $filename;
+        $this->level = $level === null
+            ? LogLevel::configured()
+            : (LogLevel::normalize($level) ?? LogLevel::DEFAULT_LEVEL);
+    }
+
+    public function getLevel(): string
+    {
+        return $this->level;
     }
 
     private function logEvent($info, $level, $descr = null)
     {
-        if ($level >= $this->level) {
+        if ((int) $level >= (int) $this->level) {
             $prefix = self::$log_level[$level] . ' ' . date('Y-m-d H:i:s') . ' ';
-            $info_str = $info;
+            $info_str = LogContext::text((string) $info);
             if (!is_null($descr)) {
-                if (is_object($descr) || is_array($descr)) {
-                    $descr = print_r($descr, true);
-                }
-                $info_str .= "\nDescription:\n" . $descr . "\n";
+                $info_str .= "\nDescription:\n" . LogContext::describe($descr) . "\n";
             }
             $this->write(
                 $this->logtype . '-' . $this->filename . '-log-' . date('Y-m-d') . '.txt',
@@ -68,7 +73,7 @@ class CoreLogger
 
     private function logUserEvent($info)
     {
-        $this->write('report_log.txt', date('Y-m-d H:i:s') . '|||' . $info . "\n");
+        $this->write('report_log.txt', date('Y-m-d H:i:s') . '|||' . LogContext::text((string) $info) . "\n");
     }
 
     /**
@@ -83,21 +88,9 @@ class CoreLogger
         return rtrim($root, '/\\') . self::LOG_DIR;
     }
 
-    /**
-     * Append to a log file. Logging must never break the module: PrestaShop 9.1+
-     * rejects a module as invalid if a warning is raised while it is loaded
-     * (e.g. when the log directory cannot be created on a fresh install).
-     */
     private function write($filename, $content)
     {
-        $dir = self::logDirectory();
-        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
-            return;
-        }
-        if (!is_writable($dir)) {
-            return;
-        }
-        @file_put_contents($dir . $filename, $content, FILE_APPEND | LOCK_EX);
+        (new LogFileWriter(self::logDirectory()))->append($filename, $content);
     }
 
     public function logDebug($info, $descr = null)

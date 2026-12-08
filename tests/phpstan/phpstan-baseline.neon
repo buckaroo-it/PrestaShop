@@ -16,6 +16,11 @@
 #     string, PrestaShop 8 and 9 document it as int.
 #   - OrderState::$template: 1.7.8 documents the property as array<string> only,
 #     the module assigns the same empty value for all languages.
+#
+# Accepted item in baseline/prestashop-8.neon:
+#   - #[AdminSecurity] on the back-office controllers: the attribute class exists
+#     from PrestaShop 9.0. On 8.x the method-level @AdminSecurity annotation next to
+#     it applies the same permission, and PHP 7.4 (1.7.8) reads the attribute as a comment.
 includes:
   - baseline/prestashop-1.7.8.neon
   - baseline/prestashop-8.neon

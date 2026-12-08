@@ -18,6 +18,7 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
+use Buckaroo\PrestaShop\Src\Push\PushPayload;
 use Buckaroo\PrestaShop\Src\Service\BuckarooIdinService;
 
 require_once dirname(__FILE__) . '/../response.php';
@@ -26,10 +27,10 @@ class IdinResponse extends Response
 {
     protected $buckarooIdinService;
 
-    public function __construct($transactionResponse = null, ?BuckarooIdinService $buckarooIdinService = null)
+    public function __construct($transactionResponse = null, ?BuckarooIdinService $buckarooIdinService = null, ?PushPayload $payload = null)
     {
         $this->buckarooIdinService = $buckarooIdinService ?? new BuckarooIdinService();
-        parent::__construct($transactionResponse);
+        parent::__construct($transactionResponse, $payload);
     }
 
     /**
@@ -47,10 +48,10 @@ class IdinResponse extends Response
             return false;
         }
 
-        $customerId = $this->toPositiveInt(Tools::getValue('ADD_cid'));
-        $cartId = $this->toPositiveInt(Tools::getValue('ADD_cart'));
-        $consumerBin = (string) Tools::getValue('brq_SERVICE_idin_ConsumerBIN');
-        $isEighteenOrOlder = (string) Tools::getValue('brq_SERVICE_idin_IsEighteenOrOlder');
+        $customerId = $this->toPositiveInt($this->getPushValue('ADD_cid'));
+        $cartId = $this->toPositiveInt($this->getPushValue('ADD_cart'));
+        $consumerBin = (string) $this->getPushValue('brq_SERVICE_idin_ConsumerBIN');
+        $isEighteenOrOlder = (string) $this->getPushValue('brq_SERVICE_idin_IsEighteenOrOlder');
 
         if ($customerId === 0 || $cartId === 0 || $consumerBin === '' || $isEighteenOrOlder === '') {
             $this->logger->logError('iDIN reply not stored: customer, cart or result missing');

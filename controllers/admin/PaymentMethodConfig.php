@@ -19,6 +19,8 @@ namespace Buckaroo\PrestaShop\Controllers\admin;
 
 use Buckaroo\PrestaShop\Src\Service\BuckarooConfigService;
 use Doctrine\ORM\OptimisticLockException;
+use PrestaShopBundle\Security\Annotation\AdminSecurity;
+use PrestaShopBundle\Security\Attribute\AdminSecurity as AdminSecurityAttribute;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -33,6 +35,10 @@ class PaymentMethodConfig extends BaseApiController
         $this->configService = $configService;
     }
 
+    /**
+     * @AdminSecurity("is_granted('update', 'AdminBuckaroo')")
+     */
+    #[AdminSecurityAttribute("is_granted('update', 'AdminBuckaroo')")]
     public function initContent()
     {
         switch ($_SERVER['REQUEST_METHOD']) {

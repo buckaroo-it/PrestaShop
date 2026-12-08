@@ -17,12 +17,14 @@
 
 use Buckaroo\PrestaShop\Src\Express\ExpressCheckoutService;
 use Buckaroo\PrestaShop\Src\Express\Wallet;
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentMethodRepository;
 use Buckaroo\PrestaShop\Src\Service\BuckarooFeeCalculator;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
 use Buckaroo\PrestaShop\Src\Service\CartOrderLock;
+use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPayment;
 use Buckaroo\PrestaShop\Src\Service\PaidCartGuard;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
@@ -58,7 +60,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
     public function __construct()
     {
         parent::__construct();
-        $this->logger = new CoreLogger(CoreLogger::INFO, 'request');
+        $this->logger = new CoreLogger('request');
         $this->paymentMethodRepository = $this->resolvePaymentMethodRepository();
     }
 
@@ -73,7 +75,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
 
     public function postProcess()
     {
-        $this->logger->logInfo("\n\n\n\n***************** Request start ***********************");
+        $this->logger->logDebug("\n\n\n\n***************** Request start ***********************");
 
         try {
             if (!Validate::isLoadedObject($this->context->cart)) {
@@ -109,6 +111,10 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
                 return;
             }
 
+            if (!$this->hasGiftcardsInCartCurrency($cart)) {
+                return;
+            }
+
             $payment_method = Tools::strtolower(trim((string) Tools::getValue('method', '')));
             if (!$this->isValidPaymentMethod($payment_method, $cart)) {
                 return;
@@ -140,7 +146,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             }
 
             $debug = 'Currency: ' . $currency->name . "\nTotal Amount: " . $total . "\nPayment Method: " . $payment_method;
-            $this->logger->logInfo('Checkout info', $debug);
+            $this->logger->logDebug('Checkout info', $debug);
 
             $this->initializeCheckout($cart, $payment_method, $currency, $total, $customer);
 
@@ -564,10 +570,10 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
                 (new RawPaymentAttemptRepository())->setAmount((int) $this->attempt['id_bk_payment_attempt'], $this->checkout->getAmountDebit());
             }
             if ($this->checkout->isVerifyRequired()) {
-                $this->logger->logInfo('Start verify process');
+                $this->logger->logDebug('Start verify process');
                 $this->checkout->startVerify(['cid' => (int) $cart->id_customer, 'cart' => (int) $cart->id]);
             } else {
-                $this->logger->logInfo('Start the payment process');
+                $this->logger->logDebug('Start the payment process');
                 $this->checkout->startPayment();
             }
         } catch (Exception $e) {
@@ -616,7 +622,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
     private function handleSuccessfulRequest($cartId, $customer)
     {
         $response = $this->checkout->getResponse();
-        $this->logger->logInfo('Request succeeded');
+        $this->logger->logDebug('Request succeeded');
 
         if ($this->attempt !== null) {
             $this->handleAttemptResponse((int) $cartId, $customer, $response);
@@ -627,7 +633,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         if ($this->checkout->isRedirectRequired()) {
             $this->storeKlarnaDataRequestKey($response);
             $this->setCartCookie($cartId);
-            $this->logger->logInfo('Redirecting ... ');
+            $this->logger->logDebug('Redirecting ... ');
             $this->checkout->doRedirect();
             exit;
         }
@@ -657,12 +663,14 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             $this->processSepaDirectDebit($id_order, $responseData);
         }
 
-        if ($response->payment_method == 'transfer') {
+        if ($response->payment_method == 'transfer' && !empty($response->consumerMessage['HtmlText'])) {
             $this->context->cookie->__set('HtmlText', $response->consumerMessage['HtmlText']);
         }
 
-        // If a giftcard was applied before this payment, record it on the order now
-        $this->prepareOrderPaymentsBeforePaidStatus((int) $id_order, $response);
+        // If a giftcard was applied before this payment, record it on the order now. A paid
+        // response is booked only for the currency and amount of the order (BTI-1718).
+        $paidReply = $response->isPaid() && $this->replyMatchesOrderUnderLock($response, new Order((int) $id_order)) ? $response : null;
+        $this->prepareOrderPaymentsBeforePaidStatus((int) $id_order, $paidReply);
         $this->clearGiftcardCookies();
 
         Tools::redirect($this->context->link->getPageLink('order-confirmation', true, null, [
@@ -689,7 +697,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         if ($this->checkout->isRedirectRequired()) {
             $attempts->markPending($attemptId, $transactionKey);
             $this->freezePaidCart($cartId);
-            $this->logger->logInfo('Redirecting ... ');
+            $this->logger->logDebug('Redirecting ... ');
             $this->checkout->doRedirect();
             exit;
         }
@@ -726,7 +734,11 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         if ($transactionKey !== '') {
             $this->createTransactionMessage($id_order, 'Transaction Key: ' . $transactionKey);
         }
-        if (!$result['duplicate'] && $result['amount_matches']) {
+        if (!$result['duplicate']
+            && $result['amount_matches']
+            // BTI-1718: checked before the payment is booked.
+            && $this->replyMatchesOrderUnderLock($response, new Order($id_order))
+        ) {
             // Paid directly (express wallets): book the payment with its transaction key and
             // mark the order paid now, like a successful return. The push then finds it paid.
             $this->recordDirectPayment(
@@ -737,8 +749,9 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             );
             $this->markOrderPaidAfterSuccessfulReturn($id_order, $response);
         } else {
-            // Another payment created the order, or the amount differs: only record the totals.
-            $this->prepareOrderPaymentsBeforePaidStatus($id_order, $response);
+            // Another payment created the order, or the amount or currency differs: only record the totals.
+            // This payment is not booked on the order (BTI-1718).
+            $this->prepareOrderPaymentsBeforePaidStatus($id_order);
         }
         $this->clearGiftcardCookies();
 
@@ -777,12 +790,13 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
 
     private function processSepaDirectDebit($id_order, $responseData)
     {
+        // The SDK returns the service parameter names in lower case.
         $parameters = $responseData->getServiceParameters();
-        if (!empty($parameters['mandateReference'])) {
-            $this->createTransactionMessage($id_order, 'MandateReference: ' . $parameters['mandateReference']);
+        if (!empty($parameters['mandatereference'])) {
+            $this->createTransactionMessage($id_order, 'MandateReference: ' . $parameters['mandatereference']);
         }
-        if (!empty($parameters['mandateDate'])) {
-            $this->createTransactionMessage($id_order, 'MandateDate: ' . $parameters['mandateDate']);
+        if (!empty($parameters['mandatedate'])) {
+            $this->createTransactionMessage($id_order, 'MandateDate: ' . $parameters['mandatedate']);
         }
     }
 
@@ -800,43 +814,48 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             'Your payment was unsuccessful. Please try again or choose another payment method.'
         );
 
-        $redirectUrl = $this->context->link->getPageLink('order', null, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]);
+        $redirectUrl = $this->context->link->getPageLink(
+            'order',
+            null,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, (string) $msg)
+        );
 
         Tools::redirect($redirectUrl);
     }
 
     private function updateOrderHistory($response)
     {
-        $this->logger->logInfo('Payment request valid');
+        $this->logger->logDebug('Payment request valid');
         $id_order = Order::getIdByCartId($response->getCartId());
         if ($id_order) {
             $this->updateOrderStatus($response, $id_order);
         } else {
-            $this->logger->logInfo('Find order by cart ID', 'Order not found.');
+            $this->logger->logDebug('Find order by cart ID', 'Order not found.');
         }
     }
 
     private function updateOrderStatus($response, $id_order)
     {
-        $this->logger->logInfo('Find order by cart ID', 'Order found. ID: ' . $id_order);
+        $this->logger->logDebug('Find order by cart ID', 'Order found. ID: ' . $id_order);
         $this->logger->logInfo('Update order history with status: ' . Buckaroo3::resolveStatusCode($response->status));
 
-        $order = new Order($id_order);
-        $new_status_code = Buckaroo3::resolveStatusCode($response->status);
-        $pending = Configuration::get('BUCKAROO_ORDER_STATE_DEFAULT');
-        $canceled = Configuration::get('BUCKAROO_ORDER_STATE_FAILED');
-        $error = Configuration::get('PS_OS_ERROR');
-
-        if ($new_status_code != $order->getCurrentState() && ($pending == $order->getCurrentState() || $error == $order->getCurrentState() || $canceled == $order->getCurrentState())) {
-            $order_history = new OrderHistory();
-            $order_history->id_order = $id_order;
-            $order_history->changeIdOrderState(Buckaroo3::resolveStatusCode($response->status), $id_order);
-            $order_history->add(true);
+        // A paid response changes the order only for its currency and amount (BTI-1718).
+        if ($response->isPaid() && !$this->replyMatchesOrderUnderLock($response, new Order((int) $id_order))) {
+            return;
         }
+
+        // Under the order lock and the transition table, like the push and the return (BTI-1720).
+        // No customer email here, as before: the push of the payment notifies the customer.
+        $this->updatePendingOrderStatus(
+            (int) $id_order,
+            (int) Buckaroo3::resolveStatusCode($response->status),
+            false,
+            OrderStateTransition::CHANNEL_RETURN,
+            null,
+            $response->isPaid(),
+            false
+        );
     }
 
     private function handleFailedRequest($cartId)
@@ -851,7 +870,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             $response = $this->checkout->getResponse();
         }
 
-        $this->logger->logInfo('Request not succeeded');
+        $this->logger->logDebug('Request not succeeded');
 
         if ($this->attempt !== null) {
             (new RawPaymentAttemptRepository())->markFailed((int) $this->attempt['id_bk_payment_attempt']);
@@ -872,11 +891,12 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         }
 
         // Back to PrestaShop checkout payment step with an error message
-        $redirectUrl = $this->context->link->getPageLink('order', null, null, [
-            'step' => 3,
-            'buckaroo_error_msg' => urlencode($msg),
-            'buckaroo_error' => 1,
-        ]);
+        $redirectUrl = $this->context->link->getPageLink(
+            'order',
+            null,
+            null,
+            ['step' => 3] + CheckoutErrorNotice::forQuery($this->context->cookie, (string) $msg)
+        );
 
         Tools::redirect($redirectUrl);
     }
@@ -1015,14 +1035,31 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         return false;
     }
 
+    /**
+     * A giftcard charged before the customer switched the shop currency does not count
+     * towards the cart (BTI-1718). Ask them to switch back instead of charging the full total.
+     */
+    private function hasGiftcardsInCartCurrency(Cart $cart): bool
+    {
+        $otherCurrency = (new BuckarooGroupTransactionService())->getOtherGiftcardCurrency((int) $cart->id);
+        if ($otherCurrency === null) {
+            return true;
+        }
+
+        $this->logger->logError('Giftcard of cart ' . (int) $cart->id . ' was charged in ' . $otherCurrency . '; payment not started');
+        $this->redirectToCheckoutStep(3, sprintf(
+            $this->module->l('A giftcard on this order was paid in %s. Please switch the shop currency back to %s to complete your order.'),
+            $otherCurrency,
+            $otherCurrency
+        ));
+
+        return false;
+    }
+
     private function redirectToCheckoutStep(int $step, ?string $message = null): void
     {
         if ($message !== null) {
-            $params = [
-                'step' => $step,
-                'buckaroo_error_msg' => urlencode($message),
-                'buckaroo_error' => 1,
-            ];
+            $params = ['step' => $step] + CheckoutErrorNotice::forQuery($this->context->cookie, $message);
             $url = $this->context->link->getPageLink('order', null, null, $params);
             Tools::redirect($url);
         }

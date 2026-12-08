@@ -15,15 +15,48 @@ declare(strict_types=1);
  * ever run inside a fuller environment, the real implementations win.
  */
 
-// ---- Symfony HttpFoundation Request (used by AbstractBuilder::getIp) ----
+// ---- Symfony HttpFoundation Request (AbstractBuilder::getIp, refund push handler) ----
+// get() reads the query string before the body, like Symfony.
 if (!class_exists('Symfony\\Component\\HttpFoundation\\Request')) {
     eval('
     namespace Symfony\\Component\\HttpFoundation;
+    class ParameterBag
+    {
+        private $values;
+
+        public function __construct(array $values)
+        {
+            $this->values = $values;
+        }
+
+        public function all()
+        {
+            return $this->values;
+        }
+
+        public function get($key, $default = null)
+        {
+            return array_key_exists($key, $this->values) ? $this->values[$key] : $default;
+        }
+    }
+
     class Request
     {
+        public $query;
+        public $request;
+
         public static function createFromGlobals()
         {
-            return new self();
+            $request = new self();
+            $request->query = new ParameterBag($_GET);
+            $request->request = new ParameterBag($_POST);
+
+            return $request;
+        }
+
+        public function get($key, $default = null)
+        {
+            return $this->query->get($key, $this->request->get($key, $default));
         }
 
         public function getClientIp()
@@ -55,12 +88,64 @@ if (!class_exists('Order')) {
         public $reference = 'GGADEYTRM';
         public $total_paid = 28.80;
         public $module = 'buckaroo3';
+        public $current_state = 2;
+
+        /** @var Order|null Order returned by getByCartId(). */
+        public static $byCart;
+
+        /** @var int|null State of orders the code under test loads itself. */
+        public static $loadedState;
+
+        /** @var string|null Module of orders the code under test loads itself. */
+        public static $loadedModule;
+
+        /** @var OrderPayment[] Payments returned by getOrderPayments(). */
+        public static $loadedPayments = [];
 
         public function __construct($id = null)
         {
             if ($id !== null) {
                 $this->id = (int) $id;
             }
+            if (self::$loadedState !== null) {
+                $this->current_state = self::$loadedState;
+            }
+            if (self::$loadedModule !== null) {
+                $this->module = self::$loadedModule;
+            }
+        }
+
+        public function getOrderPayments()
+        {
+            return self::$loadedPayments;
+        }
+
+        /**
+         * The order a test set in $byCart, otherwise an order of the cart.
+         */
+        public static function getByCartId($cartId)
+        {
+            if (self::$byCart !== null) {
+                return self::$byCart;
+            }
+
+            $order = new self();
+            $order->id_cart = (int) $cartId;
+
+            return $order;
+        }
+
+        /** @var Order[] Orders returned by getByReference(). */
+        public static $byReference = [];
+
+        public static function getByReference($reference)
+        {
+            return self::$byReference;
+        }
+
+        public function getCurrentState()
+        {
+            return $this->current_state;
         }
     }
 }
@@ -75,8 +160,21 @@ if (!class_exists('OrderPayment')) {
         public $payment_method = 'fashioncheque';
         public $conversion_rate = 1;
 
+        /** @var OrderPayment[] Payments returned by getByOrderReference(). */
+        public static $byReference = [];
+
+        /** @var int Number of payments saved. */
+        public static $saved = 0;
+
+        public static function getByOrderReference($reference)
+        {
+            return self::$byReference;
+        }
+
         public function save()
         {
+            ++self::$saved;
+
             return true;
         }
     }
