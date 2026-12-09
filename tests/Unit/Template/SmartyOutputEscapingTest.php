@@ -54,6 +54,17 @@ final class SmartyOutputEscapingTest extends TestCase
         self::assertStringContainsString('{if $buckaroo_fee.buckaroo_fee_tax_incl > 0}', $template);
     }
 
+    public function testTransferConfirmationBuildsBankDetailsTableFromEscapedValues(): void
+    {
+        $template = (string) file_get_contents(self::TEMPLATES . '/hook/payment_return_redirectsuccess.tpl');
+
+        // The Buckaroo HtmlText must not be printed: the front office escapes it into visible tags.
+        self::assertStringNotContainsString('$message', $template);
+        self::assertStringContainsString('<table class="bankdetails">', $template);
+        self::assertStringContainsString("<td class=\"label\">{\$row.label|escape:'htmlall':'UTF-8'}</td>", $template);
+        self::assertStringContainsString("<td class=\"labelvalue\">{\$row.value|escape:'htmlall':'UTF-8'}</td>", $template);
+    }
+
     public function testRivertyTermsLinkIsEscapedAndUsesHttps(): void
     {
         $template = (string) file_get_contents(self::TEMPLATES . '/hook/payment_afterpay.tpl');
