@@ -61,6 +61,9 @@ final class SmartyOutputEscapingTest extends TestCase
         // The Buckaroo HtmlText must not be printed: the front office escapes it into visible tags.
         self::assertStringNotContainsString('$message', $template);
         self::assertStringContainsString('<table class="bankdetails">', $template);
+        // Text and table blocks are rendered in one loop, so Buckaroo's order is kept.
+        self::assertStringContainsString('{foreach from=$transfer_details item=block}', $template);
+        self::assertStringContainsString("<p>{\$block.text|escape:'htmlall':'UTF-8'}</p>", $template);
         self::assertStringContainsString("<td class=\"label\">{\$row.label|escape:'htmlall':'UTF-8'}</td>", $template);
         self::assertStringContainsString("<td class=\"labelvalue\">{\$row.value|escape:'htmlall':'UTF-8'}</td>", $template);
     }

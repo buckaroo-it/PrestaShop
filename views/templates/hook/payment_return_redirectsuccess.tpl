@@ -16,19 +16,20 @@
 <br/>
 {l s='You have chosen the' mod='buckaroo3'} {$order->payment|escape:'html':'UTF-8'} {l s='payment method.' mod='buckaroo3'}
 <br/>
-{foreach from=$transfer_details.lines item=line}
-    <p>{$line|escape:'htmlall':'UTF-8'}</p>
+{foreach from=$transfer_details item=block}
+    {if $block.type == 'table'}
+        <table class="bankdetails">
+            {foreach from=$block.rows item=row}
+                <tr>
+                    <td class="label">{$row.label|escape:'htmlall':'UTF-8'}</td>
+                    <td class="labelvalue">{$row.value|escape:'htmlall':'UTF-8'}</td>
+                </tr>
+            {/foreach}
+        </table>
+    {else}
+        <p>{$block.text|escape:'htmlall':'UTF-8'}</p>
+    {/if}
 {/foreach}
-{if $transfer_details.rows}
-    <table class="bankdetails">
-        {foreach from=$transfer_details.rows item=row}
-            <tr>
-                <td class="label">{$row.label|escape:'htmlall':'UTF-8'}</td>
-                <td class="labelvalue">{$row.value|escape:'htmlall':'UTF-8'}</td>
-            </tr>
-        {/foreach}
-    </table>
-{/if}
 <br/>
 {l s='Your order will be sent very soon.' mod='buckaroo3'}
 <br/><br/>

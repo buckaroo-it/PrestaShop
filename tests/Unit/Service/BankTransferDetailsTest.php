@@ -24,62 +24,92 @@ use PHPUnit\Framework\TestCase;
 
 final class BankTransferDetailsTest extends TestCase
 {
-    private const TRANSFER_HTML = 'Please transfer the amount below to Buckaroo.<br/>'
+    /** Shape of the HtmlText Buckaroo returned for test order #118. */
+    private const TRANSFER_HTML = 'Please transfer the specified amount (EUR 23.14) stating the payment reference 50106911, using the bank details below:<br/>'
         . '<table class="bankdetails">'
-        . '<tr><td class="label">Amount:</td><td class="labelvalue">&euro; 35,09</td></tr>'
-        . '<tr><td class="label">Payment reference:</td><td class="labelvalue">4123 4567 8901 2345</td></tr>'
-        . '<tr><td class="label">Account holder:</td><td class="labelvalue">Buckaroo Stichting Derdengelden</td></tr>'
-        . '<tr><td class="label">IBAN:</td><td class="labelvalue">NL13 TEST 0123 4567 89</td></tr>'
-        . '<tr><td class="label">BIC:</td><td class="labelvalue">TESTNL2A</td></tr>'
+        . '<tr><td class="label">Amount:</td><td class="labelvalue">EUR 23.14</td></tr>'
+        . '<tr><td class="label">Payment reference:</td><td class="labelvalue">50106911</td></tr>'
+        . '<tr><td class="label">Accountholder:</td><td class="labelvalue">Buckaroo Stichting Derdengelden</td></tr>'
+        . '<tr><td class="label">IBAN-code:</td><td class="labelvalue">NL05 RABO 0121 5030 38</td></tr>'
+        . '<tr><td class="label">BIC-code:</td><td class="labelvalue">RABONL2U</td></tr>'
         . '<tr><td class="label">&nbsp;</td><td class="labelvalue"></td></tr>'
-        . '</table><br/>Your order is shipped once the payment is received.';
+        . '</table>';
 
-    public function testTransferTableBecomesLabelValueRows(): void
+    public function testTransferMessageBecomesTextThenTable(): void
     {
-        $details = BankTransferDetails::fromHtml(self::TRANSFER_HTML);
+        self::assertSame([
+            ['type' => 'text', 'text' => 'Please transfer the specified amount (EUR 23.14) stating the payment reference 50106911, using the bank details below:'],
+            ['type' => 'table', 'rows' => [
+                ['label' => 'Amount:', 'value' => 'EUR 23.14'],
+                ['label' => 'Payment reference:', 'value' => '50106911'],
+                ['label' => 'Accountholder:', 'value' => 'Buckaroo Stichting Derdengelden'],
+                ['label' => 'IBAN-code:', 'value' => 'NL05 RABO 0121 5030 38'],
+                ['label' => 'BIC-code:', 'value' => 'RABONL2U'],
+            ]],
+        ], BankTransferDetails::fromHtml(self::TRANSFER_HTML));
+    }
+
+    public function testTextAfterTheTableStaysAfterIt(): void
+    {
+        $blocks = BankTransferDetails::fromHtml(
+            'Before the details'
+            . '<table class="bankdetails"><tr><td class="label">IBAN:</td><td class="labelvalue">NL05</td></tr></table>'
+            . 'After the details'
+        );
+
+        self::assertSame(['text', 'table', 'text'], array_column($blocks, 'type'));
+        self::assertSame('Before the details', $blocks[0]['text']);
+        self::assertSame('After the details', $blocks[2]['text']);
+    }
+
+    public function testLineBreakInsideACellKeepsTheValuePartsApart(): void
+    {
+        $blocks = BankTransferDetails::fromHtml(
+            '<table><tr><td>Account holder:</td><td>Buckaroo<br>Stichting Derdengelden</td></tr>'
+            . '<tr><td>Amount:</td><td><b>EUR</b><span>23.14</span></td></tr></table>'
+        );
 
         self::assertSame([
-            ['label' => 'Amount:', 'value' => '€ 35,09'],
-            ['label' => 'Payment reference:', 'value' => '4123 4567 8901 2345'],
             ['label' => 'Account holder:', 'value' => 'Buckaroo Stichting Derdengelden'],
-            ['label' => 'IBAN:', 'value' => 'NL13 TEST 0123 4567 89'],
-            ['label' => 'BIC:', 'value' => 'TESTNL2A'],
-        ], $details['rows']);
+            ['label' => 'Amount:', 'value' => 'EUR 23.14'],
+        ], $blocks[0]['rows']);
     }
 
-    public function testTextAroundTheTableBecomesPlainLines(): void
+    public function testSourceNewlinesDoNotSplitASentence(): void
     {
-        $details = BankTransferDetails::fromHtml(self::TRANSFER_HTML);
+        $blocks = BankTransferDetails::fromHtml("<p>Please transfer the amount\n   to Buckaroo\r\nwithin 14 days.</p><p>Thank you.</p>");
 
         self::assertSame([
-            'Please transfer the amount below to Buckaroo.',
-            'Your order is shipped once the payment is received.',
-        ], $details['lines']);
+            ['type' => 'text', 'text' => 'Please transfer the amount to Buckaroo within 14 days.'],
+            ['type' => 'text', 'text' => 'Thank you.'],
+        ], $blocks);
     }
 
-    public function testNoMarkupSurvivesInTheExtractedText(): void
+    public function testNoMarkupSurvives(): void
     {
-        $details = BankTransferDetails::fromHtml(
-            '<p>Pay <b>now</b><script>alert(1)</script></p>'
+        $blocks = BankTransferDetails::fromHtml(
+            '<p>Pay <b>now</b><script>alert(1)</script><style>p{}</style></p>'
             . '<table class="bankdetails"><tr><td class="label">IBAN:</td>'
             . '<td class="labelvalue"><a href="javascript:alert(1)" onclick="x()">NL13 TEST</a></td></tr></table>'
         );
 
-        self::assertSame(['Pay now'], $details['lines']);
-        self::assertSame([['label' => 'IBAN:', 'value' => 'NL13 TEST']], $details['rows']);
+        self::assertSame([
+            ['type' => 'text', 'text' => 'Pay now'],
+            ['type' => 'table', 'rows' => [['label' => 'IBAN:', 'value' => 'NL13 TEST']]],
+        ], $blocks);
     }
 
     public function testPlainTextMessageWithoutTable(): void
     {
-        $details = BankTransferDetails::fromHtml("Transfer to IBAN NL13 TEST<br>Reference 123");
-
-        self::assertSame(['Transfer to IBAN NL13 TEST', 'Reference 123'], $details['lines']);
-        self::assertSame([], $details['rows']);
+        self::assertSame([
+            ['type' => 'text', 'text' => 'Transfer to IBAN NL13 TEST'],
+            ['type' => 'text', 'text' => 'Reference 123'],
+        ], BankTransferDetails::fromHtml('Transfer to IBAN NL13 TEST<br>Reference 123'));
     }
 
-    public function testEmptyMessageHasNoDetails(): void
+    public function testEmptyMessageHasNoBlocks(): void
     {
-        self::assertSame(['lines' => [], 'rows' => []], BankTransferDetails::fromHtml(null));
-        self::assertSame(['lines' => [], 'rows' => []], BankTransferDetails::fromHtml('   '));
+        self::assertSame([], BankTransferDetails::fromHtml(null));
+        self::assertSame([], BankTransferDetails::fromHtml('   '));
     }
 }
