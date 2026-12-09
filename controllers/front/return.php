@@ -278,6 +278,13 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                         $history->date_upd = date('Y-m-d H:i:s');
                         $history->changeIdOrderState($new_status_code, $id_order, true);
                         $history->addWithemail(false);
+                        // BTI-2268: still under the order lock, so the customer return or payment
+                        // response of this payment sees the transaction key and books no second row.
+                        $this->assignTransactionKeyToPayments(
+                            $order,
+                            $response,
+                            (bool) $this->buckarooFeeRepository->getFeeByOrderId($order->id)
+                        );
                     } catch (Throwable $e) {
                         $this->releaseReply($claim);
                         throw $e;
@@ -294,23 +301,7 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 exit;
             }
 
-            if ($claimState === PushClaimRepository::CLAIMED) {
-                $payments = OrderPayment::getByOrderReference($order->reference);
-                foreach ($payments as $payment) {
-                    if ($payment->payment_method == 'Group transaction') {
-                        $payment->amount = 0;
-                        $payment->update();
-                    }
-                    if ($payment->amount == $response->amount
-                        && $payment->transaction_id == ''
-                        && !$this->isGroupTransactionResponse($response)
-                    ) {
-                        $payment->transaction_id = $response->transactions;
-                        $payment->payment_method = Tools::strtolower((string) $response->payment_method);
-                        $payment->update();
-                    }
-                }
-            } else {
+            if ($claimState !== PushClaimRepository::CLAIMED) {
                 $this->logger->logDebug('Order status not updated');
             }
 
@@ -338,29 +329,6 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
             ]);
             echo 'Payment response not valid';
             exit;
-        }
-
-        $buckarooFee = $this->buckarooFeeRepository->getFeeByOrderId($order->id);
-
-        // Only a paid push this request applied (pushMayChangeOrder() checked its currency and
-        // amount) may set the amount of the order payment.
-        if ($buckarooFee
-            && $claimState === PushClaimRepository::CLAIMED
-            && $response->isPaid()
-            && (isset($payments, $payment) && $payment->payment_method != 'Group transaction')
-        ) {
-            $jj = 0;
-            foreach ($payments as $payment) {
-                if ($jj > 0) {
-                    continue;
-                }
-                if ($payment->amount != $response->amount && $payment->transaction_id == '') {
-                    $payment->amount = $response->amount;
-                    $payment->transaction_id = $response->transactions;
-                    $payment->update();
-                    ++$jj;
-                }
-            }
         }
 
         exit;

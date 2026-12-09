@@ -171,10 +171,27 @@ if (!class_exists('OrderPayment')) {
             return self::$byReference;
         }
 
+        /** @var int Number of payments saved while the code under test held a named lock. */
+        public static $savedUnderLock = 0;
+
+        /** @var bool true: a saved payment is returned by getByOrderReference() from then on. */
+        public static $keepSaved = false;
+
         public function save()
         {
             ++self::$saved;
+            if (Db::$heldLocks > 0) {
+                ++self::$savedUnderLock;
+            }
+            if (self::$keepSaved) {
+                self::$byReference[] = $this;
+            }
 
+            return true;
+        }
+
+        public function update()
+        {
             return true;
         }
     }

@@ -67,4 +67,13 @@ if (!class_exists('Message')) {
     }
 }
 
+if (!class_exists('Cache')) {
+    class Cache
+    {
+        public static function clean($key)
+        {
+        }
+    }
+}
+
 require_once __DIR__ . '/../../../controllers/front/common.php';
