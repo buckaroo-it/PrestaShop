@@ -43,6 +43,7 @@ use Buckaroo\PrestaShop\Src\PayPal\ExpressSettings as PayPalExpressSettings;
 use Buckaroo\PrestaShop\Src\Refund\Settings as RefundSettings;
 use Buckaroo\PrestaShop\Src\Repository\RawBuckarooFeeRepository;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentMethodRepository;
+use Buckaroo\PrestaShop\Src\Service\BankTransferDetails;
 use Buckaroo\PrestaShop\Src\Service\BuckarooClickToPayService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooFeeCalculator;
 use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
@@ -1031,7 +1032,7 @@ class Buckaroo3 extends PaymentModule
                     'is_guest' => $isGuest,
                     'order' => $order,
                     'price' => $price,
-                    'message' => $this->context->cookie->__get('HtmlText'),
+                    'transfer_details' => BankTransferDetails::fromHtml((string) $this->context->cookie->__get('HtmlText')),
                 ]);
 
                 return $this->display(__FILE__, 'payment_return_redirectsuccess.tpl');
