@@ -18,6 +18,7 @@ All notable changes to the Buckaroo PrestaShop module are documented in this fil
 - BTI-1725 Buckaroo log entries are more compact: they hold identifiers (cart, order, invoice, transaction) and status values, and objects and exceptions are written as a short summary instead of in full. Daily log files are kept for 30 days and a log file stops growing at 10 MB; the 5.5.0 upgrade removes the daily files that are older.
 
 ### Fixed
+- BTI-2268 When the push and the customer return of one payment arrive at the same time (#384), the order is marked paid once and the payment is booked once, with one invoice that holds all products. The push, the customer return and the payment response book a payment only while they hold the order lock, and a Buckaroo transaction key is booked on one order payment only. This applies to every payment method, with the order created before or after the payment.
 - Payment service errors (template and JSON decode errors) and refund push fallback failures were written as Info entries; they are logged as Errors now, so they also appear at the default Warning level.
 
 ## v5.4.0

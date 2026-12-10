@@ -118,12 +118,22 @@ if (!class_exists('Db')) {
         /**
          * Only the named locks of OrderStateLock: GET_LOCK answers as configured, RELEASE_LOCK frees.
          */
+        /** @var int Named locks the code under test holds right now. */
+        public static $heldLocks = 0;
+
         public function getValue($sql, $useCache = true)
         {
             if (stripos((string) $sql, 'GET_LOCK(') !== false) {
-                return self::$namedLocksFree ? '1' : '0';
+                if (!self::$namedLocksFree) {
+                    return '0';
+                }
+                ++self::$heldLocks;
+
+                return '1';
             }
             if (stripos((string) $sql, 'RELEASE_LOCK(') !== false) {
+                self::$heldLocks = max(0, self::$heldLocks - 1);
+
                 return '1';
             }
 

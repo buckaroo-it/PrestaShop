@@ -207,7 +207,59 @@ class BuckarooCommonController extends ModuleFrontController
         }
     }
 
+    /**
+     * Book the payment of a paid reply once per transaction key. Takes the order lock:
+     * never call it while holding that lock.
+     */
     protected function recordPushPayment(int $orderId, $response): bool
+    {
+        return (bool) $this->underOrderLock($orderId, function () use ($orderId, $response): bool {
+            return $this->bookReplyPayment($orderId, $response);
+        });
+    }
+
+    /**
+     * Record a payment Buckaroo confirmed in its direct response (no push data yet),
+     * so the order has the transaction key before it is marked paid. Takes the order lock.
+     */
+    protected function recordDirectPayment(int $orderId, string $transactionKey, float $amount, string $paymentMethod): bool
+    {
+        return (bool) $this->underOrderLock($orderId, function () use ($orderId, $transactionKey, $amount, $paymentMethod): bool {
+            return $this->bookOrderPayment($orderId, $transactionKey, $amount, $paymentMethod);
+        });
+    }
+
+    /**
+     * Run $work while holding the order lock (BTI-2268), so the push, the customer return
+     * and the payment response of one order read and write its payments one after the other.
+     * Returns null when another request kept the order locked; $work did not run then.
+     *
+     * @return mixed|null
+     */
+    protected function underOrderLock(int $orderId, callable $work)
+    {
+        $lock = new OrderStateLock();
+        if (!$lock->acquire($orderId)) {
+            if (isset($this->logger)) {
+                $this->logger->logWarn('Order is locked by another request; payment left to that request', [
+                    'order' => $orderId,
+                ]);
+            }
+
+            return null;
+        }
+
+        try {
+            return $work();
+        } finally {
+            $lock->release($orderId);
+        }
+    }
+
+    /**
+     * Called under the order lock.
+     */
+    private function bookReplyPayment(int $orderId, $response): bool
     {
         $transactionKey = (string) ($response->transactions ?? '');
         if ($transactionKey === '' || $this->isGroupTransactionResponse($response)) {
@@ -223,14 +275,9 @@ class BuckarooCommonController extends ModuleFrontController
     }
 
     /**
-     * Record a payment Buckaroo confirmed in its direct response (no push data yet),
-     * so the order has the transaction key before it is marked paid.
+     * Called under the order lock: the check for an existing payment and the insert
+     * must not interleave with another request of the same order.
      */
-    protected function recordDirectPayment(int $orderId, string $transactionKey, float $amount, string $paymentMethod): bool
-    {
-        return $this->bookOrderPayment($orderId, $transactionKey, $amount, $paymentMethod);
-    }
-
     private function bookOrderPayment(int $orderId, string $transactionKey, float $amount, string $paymentMethod): bool
     {
         if ($transactionKey === '' || $amount <= 0) {
@@ -305,18 +352,23 @@ class BuckarooCommonController extends ModuleFrontController
         Cache::clean('objectmodel_Order_' . (int) $orderId . '_*');
     }
 
+    /**
+     * Takes the order lock: never call it while holding that lock.
+     */
     protected function prepareOrderPaymentsBeforePaidStatus(int $orderId, $response = null): void
     {
-        $this->recordGroupTransactionPayments($orderId);
+        $this->underOrderLock($orderId, function () use ($orderId, $response): void {
+            $this->recordGroupTransactionPayments($orderId);
 
-        if ($response !== null
-            && method_exists($response, 'isPaid')
-            && $response->isPaid()
-        ) {
-            $this->recordPushPayment($orderId, $response);
-        }
+            if ($response !== null
+                && method_exists($response, 'isPaid')
+                && $response->isPaid()
+            ) {
+                $this->bookReplyPayment($orderId, $response);
+            }
 
-        $this->syncOrderTotalPaidReal($orderId);
+            $this->syncOrderTotalPaidReal($orderId);
+        });
     }
 
     protected function isOrderFullyPaid(Order $order): bool
@@ -455,6 +507,63 @@ class BuckarooCommonController extends ModuleFrontController
         $this->linkAllPaymentsToInvoice($orderId);
         $this->removeRedundantInvoicePayments($orderId);
         $this->syncOrderTotalPaidReal($orderId);
+    }
+
+    /**
+     * PrestaShop books the open amount as a payment without a transaction key when the order
+     * becomes paid. Give that payment the key of this push, unless a payment of the order
+     * carries the key already: a transaction key is booked on one payment only (BTI-2268).
+     * Called under the order lock, by the push request that claimed the reply.
+     */
+    protected function assignTransactionKeyToPayments(Order $order, $response, bool $hasPaymentFee): void
+    {
+        $transactionKey = (string) $response->transactions;
+        $payments = OrderPayment::getByOrderReference($order->reference);
+        if (!is_array($payments)) {
+            return;
+        }
+
+        $keyBooked = $this->orderPaymentExists($order->reference, $transactionKey);
+        $assignKey = !$keyBooked && $transactionKey !== '' && !$this->isGroupTransactionResponse($response);
+
+        $payment = null;
+        foreach ($payments as $payment) {
+            if ($payment->payment_method == 'Group transaction') {
+                $payment->amount = 0;
+                $payment->update();
+            }
+            if ($assignKey
+                && $payment->amount == $response->amount
+                && $payment->transaction_id == ''
+            ) {
+                $payment->transaction_id = $transactionKey;
+                $payment->payment_method = Tools::strtolower((string) $response->payment_method);
+                $payment->update();
+                $assignKey = false;
+                $keyBooked = true;
+            }
+        }
+
+        // With a payment fee the open amount may differ from the paid amount: only a paid push
+        // this request applied (pushMayChangeOrder() checked its currency and amount) may set it.
+        if ($keyBooked
+            || !$response->isPaid()
+            || $payment === null
+            || $payment->payment_method == 'Group transaction'
+            || !$hasPaymentFee
+        ) {
+            return;
+        }
+
+        foreach ($payments as $payment) {
+            if ($payment->amount != $response->amount && $payment->transaction_id == '') {
+                $payment->amount = $response->amount;
+                $payment->transaction_id = $transactionKey;
+                $payment->update();
+
+                return;
+            }
+        }
     }
 
     /**
