@@ -213,6 +213,15 @@ class RawPaymentAttemptRepository
     }
 
     /**
+     * A paid push of the attempt passed the currency and amount check and marked the order
+     * paid (BTI-1718): later pushes of the attempt are handled again.
+     */
+    public function clearAmountMismatch(int $id): bool
+    {
+        return $this->updateFields($id, ['amount_mismatch' => 0]);
+    }
+
+    /**
      * @param array<string, mixed> $fields
      */
     private function updateFields(int $id, array $fields): bool
