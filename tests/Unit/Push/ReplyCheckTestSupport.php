@@ -19,6 +19,7 @@
  * Stubs to load the front controller base class (controllers/front/common.php) in unit tests.
  */
 require_once __DIR__ . '/../Refund/RefundTestSupport.php';
+require_once __DIR__ . '/../../Fixtures/CustomerThread.php';
 
 if (!class_exists('ModuleFrontController')) {
     class ModuleFrontController

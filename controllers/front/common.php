@@ -31,6 +31,7 @@ use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPaymentService;
+use Buckaroo\PrestaShop\Src\Service\OrderNote;
 use PrestaShop\PrestaShop\Core\Localization\Exception\LocalizationException;
 
 if (!defined('_PS_VERSION_')) {
@@ -1022,18 +1023,7 @@ class BuckarooCommonController extends ModuleFrontController
             $result === PaidAmountCheck::CURRENCY_MISMATCH ? 'currency' : 'amount'
         );
 
-        // The push, the customer return and a reload of it report the same reply: note it once.
-        foreach (Message::getMessagesByOrderId((int) $order->id, true) as $existing) {
-            if ((string) ($existing['message'] ?? '') === $note) {
-                return false;
-            }
-        }
-
-        $message = new Message();
-        $message->id_order = (int) $order->id;
-        $message->private = true;
-        $message->message = $note;
-        $message->add();
+        (new OrderNote())->addOnce($order, $note);
 
         return false;
     }

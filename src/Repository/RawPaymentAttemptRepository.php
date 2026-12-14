@@ -197,7 +197,7 @@ class RawPaymentAttemptRepository
 
     /**
      * @param bool $amountMismatch the paid amount did not match the order total; the
-     *                             order stays on "Payment error" and is never marked paid
+     *                             order stays awaiting payment until a paid reply matches it
      */
     public function markPaid(int $id, int $orderId, string $transactionKey = '', bool $amountMismatch = false): bool
     {

@@ -360,7 +360,9 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 exit;
             }
 
-            if ($result['duplicate'] || !$result['amount_matches']) {
+            // The reply that created the order noted a different amount already. A reply for an
+            // order that exists goes on to the push check below, which notes a difference itself (BTI-1718).
+            if ($result['duplicate'] || ($result['created'] && !$result['amount_matches'])) {
                 $this->logger->logError('Order after payment: order not marked paid', [
                     'order' => $result['id_order'],
                     'duplicate' => $result['duplicate'],

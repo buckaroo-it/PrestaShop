@@ -85,6 +85,8 @@ if (!class_exists('Order')) {
         public $id_cart = 55;
         public $id_currency = 1;
         public $id_customer = 28;
+        public $id_shop = 1;
+        public $id_lang = 1;
         public $reference = 'GGADEYTRM';
         public $total_paid = 28.80;
         public $module = 'buckaroo3';
