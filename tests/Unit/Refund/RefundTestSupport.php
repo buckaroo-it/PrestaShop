@@ -137,6 +137,14 @@ if (!class_exists('Order')) {
             return $order;
         }
 
+        /** @var int Order id returned by getIdByCartId() (0: the cart has no order). */
+        public static $idByCart = 0;
+
+        public static function getIdByCartId($cartId)
+        {
+            return self::$idByCart;
+        }
+
         /** @var Order[] Orders returned by getByReference(). */
         public static $byReference = [];
 

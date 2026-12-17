@@ -814,9 +814,44 @@ class BuckarooCommonController extends ModuleFrontController
 
         if (!$updated) {
             $this->finalizeOrderPaymentsAfterStatusChange($orderId);
+
+            return false;
         }
 
-        return $updated;
+        // BTI-1718: this reply passed the currency and amount check and marked the order paid.
+        $attempt = $this->findPaymentAttempt($response);
+        $this->underOrderLock($orderId, function () use ($attempt, $orderId): void {
+            $this->clearAttemptAmountMismatch($attempt, $orderId);
+        });
+
+        return true;
+    }
+
+    /**
+     * An earlier paid reply of the attempt did not match the order total (BTI-1718); a later
+     * paid reply passed the currency and amount check and marked the order paid. Clear the
+     * difference, so later pushes of the attempt (refund, chargeback) are handled again.
+     * Called under the order lock, only after the reply marked the order paid.
+     *
+     * @param array<string, mixed>|null $attempt
+     */
+    protected function clearAttemptAmountMismatch(?array $attempt, int $orderId): void
+    {
+        if ($attempt === null || $orderId <= 0) {
+            return;
+        }
+
+        $attempts = new RawPaymentAttemptRepository();
+        // Re-read the row: the one the caller loaded may predate the order.
+        $current = $attempts->findById((int) $attempt['id_bk_payment_attempt']);
+        if ($current === null
+            || (int) $current['id_order'] !== $orderId
+            || !RawPaymentAttemptRepository::hasAmountMismatch($current)
+        ) {
+            return;
+        }
+
+        $attempts->clearAmountMismatch((int) $current['id_bk_payment_attempt']);
     }
 
     /**

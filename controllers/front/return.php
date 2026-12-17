@@ -287,8 +287,8 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                         );
                         // BTI-1718: an earlier reply of this attempt did not match the order; this
                         // one passed the currency and amount check and marked the order paid.
-                        if ($response->isPaid() && RawPaymentAttemptRepository::hasAmountMismatch($attempt)) {
-                            (new RawPaymentAttemptRepository())->clearAmountMismatch((int) $attempt['id_bk_payment_attempt']);
+                        if ($response->isPaid()) {
+                            $this->clearAttemptAmountMismatch($attempt, (int) $id_order);
                         }
                     } catch (Throwable $e) {
                         $this->releaseReply($claim);

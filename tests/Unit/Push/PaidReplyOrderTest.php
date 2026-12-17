@@ -17,6 +17,7 @@
 
 namespace Buckaroo\PrestaShop\Tests\Unit\Push;
 
+use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/ReplyCheckTestSupport.php';
@@ -244,6 +245,42 @@ final class PaidReplyOrderTest extends TestCase
         $this->assertFalse($this->controller()->matches($order, $this->paidReply('30.00', 'EUR')));
     }
 
+    public function testThePaidOrderClearsTheAmountDifferenceOfItsAttempt(): void
+    {
+        $attempt = $this->attemptWithDifference(326);
+
+        $this->controller()->clearMismatch($attempt, 326);
+
+        $this->assertFalse(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    public function testAnotherOrderLeavesTheAmountDifferenceOfTheAttempt(): void
+    {
+        $attempt = $this->attemptWithDifference(326);
+
+        $this->controller()->clearMismatch($attempt, 327);
+        $this->controller()->clearMismatch(null, 326);
+
+        $this->assertTrue(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function attemptWithDifference(int $orderId): array
+    {
+        $attempts = new RawPaymentAttemptRepository();
+        $attempt = $attempts->start(55, 1, 'ideal', 'iDEAL', 'EUR');
+        $this->assertNotNull($attempt);
+        $attempts->markPaid((int) $attempt['id_bk_payment_attempt'], $orderId, 'D3A1C0FFEE0000000000000000000001', true);
+
+        return $attempt;
+    }
+
     private function awaitingOrder(): \Order
     {
         $order = new \Order(326);
@@ -306,6 +343,11 @@ final class PaidReplyOrderTest extends TestCase
             public function partialMatches(int $orderId, $response): bool
             {
                 return $this->partialPaymentMatches($response, $orderId);
+            }
+
+            public function clearMismatch(?array $attempt, int $orderId): void
+            {
+                $this->clearAttemptAmountMismatch($attempt, $orderId);
             }
 
             public function matches(\Order $order, $response): bool
