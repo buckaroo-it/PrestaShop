@@ -157,6 +157,11 @@ if (!class_exists('Order')) {
         {
             return $this->current_state;
         }
+
+        public function hasInvoice()
+        {
+            return false;
+        }
     }
 }
 

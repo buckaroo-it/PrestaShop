@@ -17,6 +17,7 @@
 
 namespace Buckaroo\PrestaShop\Tests\Unit\Push;
 
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use PHPUnit\Framework\TestCase;
 
@@ -49,6 +50,8 @@ final class PaidReplyOrderTest extends TestCase
         ];
         \Db::reset();
         \Db::$namedLocksFree = true;
+        \Db::$heldLocks = 0;
+        \OrderHistory::$changes = [];
         $this->giftcardCodes = \Db::$giftcards;
         \Db::$giftcards = [];
     }
@@ -268,6 +271,36 @@ final class PaidReplyOrderTest extends TestCase
         ));
     }
 
+    public function testThePaidChangeClearsTheAmountDifferenceInItsOrderLock(): void
+    {
+        \Order::$loadedState = self::AWAITING;
+        $attempt = $this->attemptWithDifference(326);
+        $controller = $this->controller();
+
+        $this->assertTrue($controller->updatePending(326, self::PAID, $attempt));
+
+        $this->assertSame([self::PAID], \OrderHistory::$changes);
+        $this->assertSame([1], $controller->locksHeldAtClear, 'cleared before the order lock was released');
+        $this->assertFalse(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    public function testAnOrderThatIsNotChangedKeepsTheAmountDifference(): void
+    {
+        // Paid already (by the push): the return changes nothing and clears nothing.
+        \Order::$loadedState = self::PAID;
+        $attempt = $this->attemptWithDifference(326);
+        $controller = $this->controller();
+
+        $this->assertFalse($controller->updatePending(326, self::PAID, $attempt));
+
+        $this->assertSame([], $controller->locksHeldAtClear);
+        $this->assertTrue(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -345,9 +378,25 @@ final class PaidReplyOrderTest extends TestCase
                 return $this->partialPaymentMatches($response, $orderId);
             }
 
+            /** @var int[] Named locks held each time the amount difference was cleared. */
+            public $locksHeldAtClear = [];
+
             public function clearMismatch(?array $attempt, int $orderId): void
             {
                 $this->clearAttemptAmountMismatch($attempt, $orderId);
+            }
+
+            public function updatePending(int $orderId, int $newStatus, ?array $attempt): bool
+            {
+                return $this->updatePendingOrderStatus($orderId, $newStatus, false, OrderStateTransition::CHANNEL_RETURN, null, true, true, $attempt);
+            }
+
+            protected function clearAttemptAmountMismatch(?array $attempt, int $orderId): void
+            {
+                if ($attempt !== null) {
+                    $this->locksHeldAtClear[] = \Db::$heldLocks;
+                }
+                parent::clearAttemptAmountMismatch($attempt, $orderId);
             }
 
             public function matches(\Order $order, $response): bool

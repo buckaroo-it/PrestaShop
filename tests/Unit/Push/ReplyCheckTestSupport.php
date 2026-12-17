@@ -68,6 +68,33 @@ if (!class_exists('Message')) {
     }
 }
 
+if (!class_exists('OrderHistory')) {
+    class OrderHistory
+    {
+        /** @var int[] States the code under test set, in order. */
+        public static $changes = [];
+
+        public $id_order;
+        public $date_add;
+        public $date_upd;
+
+        public function changeIdOrderState($newOrderState, $idOrder, $useExistingPayment = false)
+        {
+            self::$changes[] = (int) $newOrderState;
+        }
+
+        public function addWithemail($autodate = true)
+        {
+            return true;
+        }
+
+        public function add($autodate = true)
+        {
+            return true;
+        }
+    }
+}
+
 if (!class_exists('Cache')) {
     class Cache
     {
