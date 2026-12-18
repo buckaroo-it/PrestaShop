@@ -285,6 +285,11 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                             $response,
                             (bool) $this->buckarooFeeRepository->getFeeByOrderId($order->id)
                         );
+                        // BTI-1718: an earlier reply of this attempt did not match the order; this
+                        // one passed the currency and amount check and marked the order paid.
+                        if ($response->isPaid()) {
+                            $this->clearAttemptAmountMismatch($attempt, (int) $id_order);
+                        }
                     } catch (Throwable $e) {
                         $this->releaseReply($claim);
                         throw $e;
@@ -360,7 +365,9 @@ class Buckaroo3ReturnModuleFrontController extends BuckarooCommonController
                 exit;
             }
 
-            if ($result['duplicate'] || !$result['amount_matches']) {
+            // The reply that created the order noted a different amount already. A reply for an
+            // order that exists goes on to the push check below, which notes a difference itself (BTI-1718).
+            if ($result['duplicate'] || ($result['created'] && !$result['amount_matches'])) {
                 $this->logger->logError('Order after payment: order not marked paid', [
                     'order' => $result['id_order'],
                     'duplicate' => $result['duplicate'],

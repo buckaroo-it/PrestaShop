@@ -72,9 +72,10 @@ class OrderAfterPaymentService
      *
      * @param array<string, mixed> $attempt row of bk_payment_attempt
      *
-     * Result keys: id_order; created (this call created it); amount_matches (false: the order
-     * is on "Payment error" and must not be marked paid); duplicate (another attempt of this
-     * cart created the order already: this payment must not be booked on it)
+     * Result keys: id_order; created (this call created it); amount_matches (false: this
+     * payment does not cover the order total, so it must not mark the order paid; the order
+     * stays awaiting payment); duplicate (another attempt of this cart created the order
+     * already: this payment must not be booked on it)
      *
      * @return array{id_order:int,created:bool,amount_matches:bool,duplicate:bool}|null null when
      *                                                                                  no order could
@@ -100,7 +101,9 @@ class OrderAfterPaymentService
                 // Re-read the attempt: the row the caller loaded may predate the order.
                 $current = $this->attempts->findById($attemptId) ?? $attempt;
                 $sameAttempt = (int) $current['id_order'] === $existing;
-                $amountMatches = !RawPaymentAttemptRepository::hasAmountMismatch($current);
+                // BTI-1718: every paid reply is checked on its own amount, so a later reply with
+                // the order total still marks an order paid that an earlier reply left unpaid.
+                $amountMatches = OrderAfterPayment::amountMatches($paidAmount, $this->orderTotal($existing));
                 if (!$sameAttempt) {
                     $this->attempts->markPaid($attemptId, $existing, $transactionKey);
                     // Paid twice for one cart (two tabs, or a retry while the first payment was
@@ -171,7 +174,12 @@ class OrderAfterPaymentService
             ));
 
             if (!$amountMatches) {
-                $this->markPaymentError($orderId, $paidAmount, $expected);
+                $this->addMessage($orderId, sprintf(
+                    'Buckaroo: the paid amount %s (transaction key %s) does not match the order total %s. The order was not marked paid. Check the transaction in the Buckaroo Plaza before shipping.',
+                    $this->formatAmount($paidAmount),
+                    $transactionKey,
+                    $this->formatAmount($expected)
+                ));
             }
 
             return ['id_order' => $orderId, 'created' => true, 'amount_matches' => $amountMatches, 'duplicate' => false];
@@ -231,36 +239,41 @@ class OrderAfterPaymentService
         $order->update();
     }
 
-    /**
-     * The cart changed after the payment started: the order no longer matches what was
-     * paid. Keep the order (the money was received) but put it on "Payment error".
-     */
-    private function markPaymentError(int $orderId, float $paid, float $expected): void
-    {
-        $this->addMessage($orderId, sprintf(
-            'Buckaroo: the paid amount %s does not match the order total %s. The cart was changed during the payment. Check the order before shipping.',
-            $this->formatAmount($paid),
-            $this->formatAmount($expected)
-        ));
-
-        $errorState = (int) \Configuration::get('PS_OS_ERROR');
-        if ($errorState <= 0) {
-            return;
-        }
-
-        $history = new \OrderHistory();
-        $history->id_order = $orderId;
-        $history->changeIdOrderState($errorState, $orderId, true);
-        $history->addWithemail(false);
-    }
-
     private function addMessage(int $orderId, string $text): void
     {
-        $message = new \Message();
-        $message->id_order = $orderId;
-        $message->message = $text;
-        $message->private = true;
-        $message->add();
+        (new OrderNote())->addOnce(new \Order($orderId), $text);
+    }
+
+    /**
+     * Total of the orders PrestaShop made from the cart of this order (one per carrier
+     * when it splits the cart), as created from the paid attempt. With a payment fee,
+     * addFeeToOrderTotals() put the whole cart total plus the fee on the one order the fee
+     * is assigned to: that order's total is then the expected amount, as in
+     * BuckarooCommonController::expectedOrderTotals().
+     */
+    private function orderTotal(int $orderId): float
+    {
+        $order = new \Order($orderId);
+        $total = 0.0;
+        $found = false;
+        foreach (\Order::getByReference($order->reference) as $sibling) {
+            if (!$sibling instanceof \Order || (int) $sibling->id_cart !== (int) $order->id_cart) {
+                continue;
+            }
+            // The fee is assigned to the last order validateOrder created, which need not be
+            // the order getIdByCartId() found.
+            if (is_array($this->fees->getFeeByOrderId((int) $sibling->id))) {
+                return (float) $sibling->total_paid;
+            }
+            $total += (float) $sibling->total_paid;
+            $found = true;
+        }
+
+        if (!$found && is_array($this->fees->getFeeByOrderId($orderId))) {
+            return (float) $order->total_paid;
+        }
+
+        return $found ? $total : (float) $order->total_paid;
     }
 
     private function formatAmount(float $amount): string
