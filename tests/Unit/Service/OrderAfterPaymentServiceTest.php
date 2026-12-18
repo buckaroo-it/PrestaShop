@@ -19,6 +19,7 @@ declare(strict_types=1);
 
 namespace Buckaroo\PrestaShop\Tests\Unit\Service;
 
+use Buckaroo\PrestaShop\Src\Repository\RawBuckarooFeeRepository;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPaymentService;
 use PHPUnit\Framework\TestCase;
@@ -90,6 +91,26 @@ final class OrderAfterPaymentServiceTest extends TestCase
         self::assertFalse($this->service()->createOrder($attempt, 28.80, 'KEY1')['amount_matches'], 'one order of the cart only');
     }
 
+    public function testACartSplitOverCarriersWithAFeeMatchesTheOrderThatCarriesTheFee(): void
+    {
+        // addFeeToOrderTotals() put the cart total 40.00 plus the 2.50 fee on the last order.
+        \Order::$byReference = [$this->order(self::ORDER, 28.80), $this->order(327, 42.50)];
+        $attempt = $this->attemptOfTheOrder(false);
+        $service = $this->service([327 => 2.50]);
+
+        self::assertTrue($service->createOrder($attempt, 42.50, 'KEY1')['amount_matches']);
+        self::assertFalse($service->createOrder($attempt, 71.30, 'KEY1')['amount_matches'], 'the orders added up');
+        self::assertFalse($service->createOrder($attempt, 40.00, 'KEY1')['amount_matches'], 'without the fee');
+    }
+
+    public function testASingleOrderWithAFeeRowMatchesItsTotal(): void
+    {
+        \Order::$byReference = [$this->order(self::ORDER, 31.30)];
+        $service = $this->service([self::ORDER => 2.50]);
+
+        self::assertTrue($service->createOrder($this->attemptOfTheOrder(false), 31.30, 'KEY1')['amount_matches']);
+    }
+
     public function testOrdersOfAnotherCartWithTheSameReferenceAreNotCounted(): void
     {
         $other = $this->order(400, 11.20);
@@ -123,8 +144,31 @@ final class OrderAfterPaymentServiceTest extends TestCase
         return $order;
     }
 
-    private function service(): OrderAfterPaymentService
+    /**
+     * @param array<int, float> $feeByOrder payment fee (incl. tax) stored per order id
+     */
+    private function service(array $feeByOrder = []): OrderAfterPaymentService
     {
-        return new OrderAfterPaymentService(new \PaymentModule(), new \Context(), $this->attempts);
+        $fees = new class($feeByOrder) extends RawBuckarooFeeRepository {
+            /** @var array<int, float> */
+            private $feeByOrder;
+
+            /**
+             * @param array<int, float> $feeByOrder
+             */
+            public function __construct(array $feeByOrder)
+            {
+                $this->feeByOrder = $feeByOrder;
+            }
+
+            public function getFeeByOrderId($orderId)
+            {
+                $fee = $this->feeByOrder[(int) $orderId] ?? 0.0;
+
+                return $fee > 0 ? ['buckaroo_fee_tax_incl' => $fee, 'buckaroo_fee_tax_excl' => $fee] : false;
+            }
+        };
+
+        return new OrderAfterPaymentService(new \PaymentModule(), new \Context(), $this->attempts, $fees);
     }
 }

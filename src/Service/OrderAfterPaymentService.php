@@ -246,7 +246,10 @@ class OrderAfterPaymentService
 
     /**
      * Total of the orders PrestaShop made from the cart of this order (one per carrier
-     * when it splits the cart), as created from the paid attempt.
+     * when it splits the cart), as created from the paid attempt. With a payment fee,
+     * addFeeToOrderTotals() put the whole cart total plus the fee on the one order the fee
+     * is assigned to: that order's total is then the expected amount, as in
+     * BuckarooCommonController::expectedOrderTotals().
      */
     private function orderTotal(int $orderId): float
     {
@@ -254,10 +257,20 @@ class OrderAfterPaymentService
         $total = 0.0;
         $found = false;
         foreach (\Order::getByReference($order->reference) as $sibling) {
-            if ($sibling instanceof \Order && (int) $sibling->id_cart === (int) $order->id_cart) {
-                $total += (float) $sibling->total_paid;
-                $found = true;
+            if (!$sibling instanceof \Order || (int) $sibling->id_cart !== (int) $order->id_cart) {
+                continue;
             }
+            // The fee is assigned to the last order validateOrder created, which need not be
+            // the order getIdByCartId() found.
+            if (is_array($this->fees->getFeeByOrderId((int) $sibling->id))) {
+                return (float) $sibling->total_paid;
+            }
+            $total += (float) $sibling->total_paid;
+            $found = true;
+        }
+
+        if (!$found && is_array($this->fees->getFeeByOrderId($orderId))) {
+            return (float) $order->total_paid;
         }
 
         return $found ? $total : (float) $order->total_paid;
