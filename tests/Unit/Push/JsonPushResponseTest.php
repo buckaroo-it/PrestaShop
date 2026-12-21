@@ -6,6 +6,7 @@ namespace Buckaroo\PrestaShop\Tests\Unit\Push;
 
 use Buckaroo\PrestaShop\Src\Push\PushPayload;
 use Buckaroo\PrestaShop\Src\Service\BuckarooIdinService;
+use Buckaroo\Transaction\Response\TransactionResponse;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/JsonPushFixtures.php';
@@ -74,6 +75,14 @@ class JsonPushResponseTest extends TestCase
 {
     protected function setUp(): void
     {
+        \Response::useStatusLookup(static function (): TransactionResponse {
+            return new TransactionResponse(null, [
+                'Status' => ['Code' => ['Code' => 190]],
+                'Invoice' => 'ABCDEF_42',
+                'Currency' => 'EUR',
+                'AmountDebit' => 10.10,
+            ]);
+        });
         $_GET = [];
         $_POST = [];
         \Configuration::$values['BUCKAROO_MERCHANT_KEY'] = JsonPushFixtures::WEBSITE_KEY;
@@ -83,6 +92,7 @@ class JsonPushResponseTest extends TestCase
 
     protected function tearDown(): void
     {
+        \Response::useStatusLookup(null);
         unset(
             \Configuration::$values['BUCKAROO_MERCHANT_KEY'],
             \Configuration::$values['BUCKAROO_SECRET_KEY']

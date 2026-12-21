@@ -85,6 +85,14 @@ class GatewayModeTest extends TestCase
 
     protected function setUp(): void
     {
+        \Response::useStatusLookup(static function (): TransactionResponse {
+            return new TransactionResponse(null, [
+                'Status' => ['Code' => ['Code' => 190]],
+                'Invoice' => 'XKBKNABJK_42',
+                'Currency' => 'EUR',
+                'AmountDebit' => 10.00,
+            ]);
+        });
         $_GET = [];
         $_POST = [];
         \Configuration::$values['BUCKAROO_MERCHANT_KEY'] = self::WEBSITE_KEY;
@@ -94,6 +102,7 @@ class GatewayModeTest extends TestCase
 
     protected function tearDown(): void
     {
+        \Response::useStatusLookup(null);
         $_GET = [];
         $_POST = [];
         unset(
