@@ -56,6 +56,13 @@ abstract class Response extends BuckarooAbstract
     public $consumerMessage;
     public $parameterError;
     protected ?TransactionResponse $response = null;
+
+    /**
+     * Replaces the transaction status lookup at Buckaroo (tests).
+     *
+     * @var callable|null fn(string, string): ?TransactionResponse
+     */
+    private static $statusLookup;
     protected ?PushPayload $payload = null;
     protected $logger;
 
@@ -102,7 +109,7 @@ abstract class Response extends BuckarooAbstract
         } elseif ($this->getPushValue('brq_transaction_method')) {
             $this->payment_method = $this->getPaymentCode((string) $this->getPushValue('brq_transaction_method'));
         }
-        $this->statuscode = $this->getPushValue('brq_statuscode');
+        $this->statuscode = $this->digitsOrNull($this->getPushValue('brq_statuscode'));
         $this->statusmessage = $this->getPushValue('brq_statusmessage');
         $this->statuscode_detail = $this->getPushValue('brq_statuscode_detail');
         $this->brq_relatedtransaction_partialpayment = $this->getPushValue('brq_relatedtransaction_partialpayment');
@@ -125,11 +132,21 @@ abstract class Response extends BuckarooAbstract
             'timestamp' => $this->timestamp,
         ]);
 
-        if (!empty($this->statuscode)) {
+        if (!empty($this->statuscode) && isset($this->responseCodes[(int) $this->statuscode])) {
             $responseArray = $this->responseCodes[(int) $this->statuscode];
             $this->status = $responseArray['status'];
             $this->message = $responseArray['message'];
         }
+    }
+
+    /**
+     * A status code is a number; anything else is not a status Buckaroo sent.
+     *
+     * @param mixed $value
+     */
+    private function digitsOrNull($value): ?string
+    {
+        return is_string($value) && ctype_digit($value) ? $value : null;
     }
 
     /**
@@ -282,10 +299,14 @@ abstract class Response extends BuckarooAbstract
     {
         if (!$this->validated) {
             if ($this->isPush) {
-                $buckaroo = new BuckarooClient(Configuration::get('BUCKAROO_MERCHANT_KEY'), Configuration::get('BUCKAROO_SECRET_KEY'));
+                $buckaroo = new BuckarooClient(
+                    trim((string) Configuration::get('BUCKAROO_MERCHANT_KEY')),
+                    trim((string) Configuration::get('BUCKAROO_SECRET_KEY'))
+                );
                 try {
                     $this->validated = $this->payload->isSignatureValid($buckaroo->client()->config())
-                        && $this->isPushFromStartedGateway();
+                        && $this->isPushFromStartedGateway()
+                        && $this->isConfirmedByBuckaroo();
                     $this->logValidation('Push request validation status');
                 } catch (Throwable $e) {
                     $this->logger->logError('Push request validation failed', ['exception' => $e->getMessage()]);
@@ -327,6 +348,111 @@ abstract class Response extends BuckarooAbstract
             'invoice' => $invoice,
             'reply' => $replyEnvironment,
             'started' => $startedModes,
+        ]);
+
+        return false;
+    }
+
+    /**
+     * A reply that reports a payment is checked against the transaction status at Buckaroo:
+     * the same transaction must be paid, for the same invoice, amount and currency. When the
+     * lookup fails the reply is not accepted, so Buckaroo sends the push again later.
+     */
+    private function isConfirmedByBuckaroo(): bool
+    {
+        if (!BuckarooPaymentStatus::isPaid((int) $this->statuscode)
+            || !empty($this->amount_credit)
+            || $this->isIdinReply()
+        ) {
+            return true;
+        }
+
+        $transactionKey = (string) ($this->transactions ?? '');
+        if ($transactionKey === '' && $this->isDataRequestReply()) {
+            return true;
+        }
+        if ($transactionKey === '') {
+            return $this->refuseReply('no transaction key');
+        }
+
+        try {
+            $status = $this->lookUpTransactionStatus($transactionKey, GatewayEnvironment::fromReplyFlag($this->test));
+        } catch (Throwable $e) {
+            return $this->refuseReply('status lookup failed: ' . $e->getMessage());
+        }
+
+        if ($status === null || !BuckarooPaymentStatus::isPaid((int) $status->getStatusCode())) {
+            return $this->refuseReply('Buckaroo status ' . ($status !== null ? (string) $status->getStatusCode() : 'none'));
+        }
+
+        if (strcasecmp((string) $status->getInvoice(), urldecode((string) ($this->invoicenumber ?? ''))) !== 0
+            || strcasecmp((string) $status->getCurrency(), (string) ($this->currency ?? '')) !== 0
+            || !$this->sameAmount((string) $status->getAmount(), urldecode((string) ($this->amount ?? '')))
+        ) {
+            return $this->refuseReply('invoice, amount or currency differ from Buckaroo');
+        }
+
+        return true;
+    }
+
+    /**
+     * A data request reply (Klarna reserve) carries a data request key instead of a
+     * transaction key, so there is no transaction to look up.
+     */
+    private function isDataRequestReply(): bool
+    {
+        return trim((string) $this->getPushValue('brq_datarequest')) !== '';
+    }
+
+    /**
+     * An iDIN reply reports an identification, not a payment.
+     */
+    private function isIdinReply(): bool
+    {
+        return strtoupper((string) $this->payment_method) === 'IDIN'
+            || strtoupper((string) $this->getPushValue('brq_primary_service')) === 'IDIN';
+    }
+
+    /**
+     * Status of one transaction at Buckaroo, on the gateway the reply came from.
+     */
+    protected function lookUpTransactionStatus(string $transactionKey, string $mode): ?TransactionResponse
+    {
+        if (self::$statusLookup !== null) {
+            return (self::$statusLookup)($transactionKey, $mode);
+        }
+
+        $buckaroo = new BuckarooClient(
+            trim((string) Configuration::get('BUCKAROO_MERCHANT_KEY')),
+            trim((string) Configuration::get('BUCKAROO_SECRET_KEY')),
+            $mode
+        );
+
+        return $buckaroo->transaction($transactionKey)->status();
+    }
+
+    /**
+     * @param callable|null $lookup fn(string $transactionKey, string $mode): ?TransactionResponse
+     */
+    public static function useStatusLookup(?callable $lookup): void
+    {
+        self::$statusLookup = $lookup;
+    }
+
+    private function sameAmount(string $first, string $second): bool
+    {
+        if (!is_numeric($first) || !is_numeric($second)) {
+            return false;
+        }
+
+        return (int) round((float) $first * 100) === (int) round((float) $second * 100);
+    }
+
+    private function refuseReply(string $reason): bool
+    {
+        $this->logger->logError('Reply not confirmed by Buckaroo', [
+            'invoice' => urldecode((string) ($this->invoicenumber ?? '')),
+            'reason' => $reason,
         ]);
 
         return false;
