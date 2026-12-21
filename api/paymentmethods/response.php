@@ -368,6 +368,9 @@ abstract class Response extends BuckarooAbstract
         }
 
         $transactionKey = (string) ($this->transactions ?? '');
+        if ($transactionKey === '' && $this->isDataRequestReply()) {
+            return true;
+        }
         if ($transactionKey === '') {
             return $this->refuseReply('no transaction key');
         }
@@ -390,6 +393,15 @@ abstract class Response extends BuckarooAbstract
         }
 
         return true;
+    }
+
+    /**
+     * A data request reply (Klarna reserve) carries a data request key instead of a
+     * transaction key, so there is no transaction to look up.
+     */
+    private function isDataRequestReply(): bool
+    {
+        return trim((string) $this->getPushValue('brq_datarequest')) !== '';
     }
 
     /**
