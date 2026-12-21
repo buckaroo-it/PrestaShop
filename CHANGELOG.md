@@ -2,6 +2,11 @@
 
 All notable changes to the Buckaroo PrestaShop module are documented in this file.
 
+## v5.4.1
+
+### Improved
+- BTI-2390 Improve push and return validation handling, and update the Buckaroo PHP SDK to 1.27.1.
+
 ## v5.4.0
 
 ### Added

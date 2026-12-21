@@ -63,7 +63,7 @@ class Buckaroo3 extends PaymentModule
      * config.xml and composer.json. tests/Unit/Module/ModuleMetadataTest.php and
      * .github/scripts/validate-package.php fail when they drift apart.
      */
-    public const MODULE_VERSION = '5.4.0';
+    public const MODULE_VERSION = '5.4.1';
 
     public $logger;
 
@@ -113,7 +113,7 @@ class Buckaroo3 extends PaymentModule
         $this->name = 'buckaroo3';
         $this->tab = 'payments_gateways';
         // PrestaShop's validator and Module Manager read the version as a string literal.
-        $this->version = '5.4.0';
+        $this->version = '5.4.1';
         $this->author = 'Buckaroo';
         $this->need_instance = 1;
         $this->bootstrap = true;
