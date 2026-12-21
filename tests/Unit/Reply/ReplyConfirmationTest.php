@@ -119,6 +119,48 @@ class ReplyConfirmationTest extends TestCase
         $this->assertSame([], $this->lookups);
     }
 
+    public function testDataRequestReplyIsValidWithoutLookup(): void
+    {
+        $_POST = $this->signedPush([
+            'brq_payment_method' => 'klarnakp',
+            'brq_transactions' => null,
+            'brq_datarequest' => 'D1D2D3D4D5D6D7D8D9D0D1D2D3D4D5D6',
+        ]);
+        $reply = new ConfirmationReply();
+
+        $this->assertTrue($reply->isValid());
+        $this->assertTrue($reply->isPaid());
+        $this->assertSame([], $this->lookups);
+    }
+
+    public function testGroupTransactionReplyIsLookedUp(): void
+    {
+        $this->status = array_replace($this->status, ['Invoice' => 'WTLZPRAZW_18', 'AmountDebit' => 25.22]);
+        $_POST = $this->signedPush([
+            'brq_invoicenumber' => 'WTLZPRAZW_18',
+            'brq_amount' => '25.22',
+            'brq_transaction_type' => 'I150',
+            'brq_mutationtype' => 'Informational',
+            'brq_transactions' => '6B265425CFE24FB2B0062042C739E8D1',
+        ]);
+
+        $this->assertTrue((new ConfirmationReply())->isValid());
+        $this->assertSame([['6B265425CFE24FB2B0062042C739E8D1', 'live']], $this->lookups);
+    }
+
+    public function testPartialPaymentReplyIsLookedUpForItsOwnAmount(): void
+    {
+        $this->status = array_replace($this->status, ['AmountDebit' => 5.0]);
+        $_POST = $this->signedPush([
+            'brq_amount' => '5.00',
+            'brq_payment_method' => 'giftcard',
+            'brq_relatedtransaction_partialpayment' => '6B265425CFE24FB2B0062042C739E8D1',
+        ]);
+
+        $this->assertTrue((new ConfirmationReply())->isValid());
+        $this->assertSame([[self::KEY, 'live']], $this->lookups);
+    }
+
     public function testStatusCodeMustBeANumber(): void
     {
         $_POST = $this->signedPush(['brq_statuscode' => '190x']);
@@ -150,13 +192,13 @@ class ReplyConfirmationTest extends TestCase
     }
 
     /**
-     * @param array<string,string> $fields
+     * @param array<string,string|null> $fields null leaves the field out
      *
      * @return array<string,string>
      */
     private function signedPush(array $fields): array
     {
-        $data = array_merge([
+        $data = array_filter(array_merge([
             'brq_amount' => '10.00',
             'brq_currency' => 'EUR',
             'brq_invoicenumber' => 'XKBKNABJK_42',
@@ -165,7 +207,9 @@ class ReplyConfirmationTest extends TestCase
             'brq_statusmessage' => 'Transaction successfully processed',
             'brq_test' => 'false',
             'brq_transactions' => self::KEY,
-        ], $fields);
+        ], $fields), static function ($value): bool {
+            return $value !== null;
+        });
 
         $signed = $data;
         uksort($signed, static function ($a, $b): int {
