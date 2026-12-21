@@ -64,8 +64,8 @@ class BuckarooSettingsService
 
     public function updateSettings($data)
     {
-        \Configuration::updateValue(Config::BUCKAROO_MERCHANT_KEY, $data['website_key']);
-        \Configuration::updateValue(Config::BUCKAROO_SECRET_KEY, $data['secret_key']);
+        \Configuration::updateValue(Config::BUCKAROO_MERCHANT_KEY, trim((string) $data['website_key']));
+        \Configuration::updateValue(Config::BUCKAROO_SECRET_KEY, trim((string) $data['secret_key']));
         \Configuration::updateValue(Config::BUCKAROO_TRANSACTION_LABEL, $data['transaction_description']);
         \Configuration::updateValue(Config::LABEL_REFUND_CONF, $data['refundconf']);
         \Configuration::updateValue(Config::LABEL_REFUND_RESTOCK, $data['restock']);

@@ -90,10 +90,19 @@ class GatewayModeTest extends TestCase
         \Configuration::$values['BUCKAROO_MERCHANT_KEY'] = self::WEBSITE_KEY;
         \Configuration::$values['BUCKAROO_SECRET_KEY'] = self::SECRET_KEY;
         GatewayModeReply::$startedModes = [];
+        \Response::useStatusLookup(static function (): TransactionResponse {
+            return new TransactionResponse(null, [
+                'Status' => ['Code' => ['Code' => 190]],
+                'Invoice' => 'XKBKNABJK_42',
+                'Currency' => 'EUR',
+                'AmountDebit' => 10.00,
+            ]);
+        });
     }
 
     protected function tearDown(): void
     {
+        \Response::useStatusLookup(null);
         $_GET = [];
         $_POST = [];
         unset(

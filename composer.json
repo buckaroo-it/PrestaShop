@@ -1,6 +1,6 @@
 {
     "name": "buckaroo/prestashop",
-    "version": "5.4.0",
+    "version": "5.4.1",
     "description": "Buckaroo Payments",
     "authors": [
         {
@@ -10,7 +10,7 @@
     ],
     "require": {
         "php": ">=7.4",
-        "buckaroo/sdk": "1.24.5"
+        "buckaroo/sdk": "1.27.1"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.30",
