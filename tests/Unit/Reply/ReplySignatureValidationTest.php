@@ -31,6 +31,7 @@ class ReplySignatureValidationTest extends TestCase
             'brq_transaction_method' => 'ideal',
             'brq_transaction_type' => 'C102',
             'brq_transactions' => 'F6E5D4C3B2A1F6E5D4C3B2A1F6E5D4C3',
+            'brq_websitekey' => self::WEBSITE_KEY,
         ];
     }
 

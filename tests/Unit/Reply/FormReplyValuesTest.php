@@ -125,6 +125,17 @@ class FormReplyValuesTest extends TestCase
         $this->assertFalse($response->isValid());
     }
 
+    public function testReplyWithoutTheWebsiteKeyIsNotValid(): void
+    {
+        $fields = $this->fields('ABCDEF_42');
+        unset($fields['brq_websitekey']);
+        $this->postReply($fields);
+
+        $response = new FormReplyTestResponse(null, PushPayload::fromRequest());
+
+        $this->assertFalse($response->isValid());
+    }
+
     /**
      * @return array<string,string>
      */
@@ -140,6 +151,7 @@ class FormReplyValuesTest extends TestCase
             'brq_test' => 'true',
             'brq_timestamp' => '2026-12-23 11:00:00',
             'brq_transactions' => 'ABCDEF0123456789ABCDEF0123456789',
+            'brq_websitekey' => JsonPushFixtures::WEBSITE_KEY,
         ];
     }
 

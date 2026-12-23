@@ -215,6 +215,7 @@ class GatewayModeTest extends TestCase
             'brq_statuscode' => '190',
             'brq_statusmessage' => 'Transaction successfully processed',
             'brq_transactions' => 'F6E5D4C3B2A1F6E5D4C3B2A1F6E5D4C3',
+            'brq_websitekey' => self::WEBSITE_KEY,
         ], $fields);
         $data['brq_signature'] = $this->sign($data);
 

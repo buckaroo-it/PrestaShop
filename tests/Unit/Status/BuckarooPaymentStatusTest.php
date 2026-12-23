@@ -57,6 +57,7 @@ class BuckarooPaymentStatusTest extends TestCase
             'brq_payment_method' => 'ideal',
             'brq_statuscode' => '791',
             'brq_transactions' => 'F6E5D4C3B2A1F6E5D4C3B2A1F6E5D4C3',
+            'brq_websitekey' => self::WEBSITE_KEY,
         ];
         $return['brq_signature'] = $this->sign($return);
 
