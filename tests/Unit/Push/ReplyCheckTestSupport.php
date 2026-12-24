@@ -19,6 +19,7 @@
  * Stubs to load the front controller base class (controllers/front/common.php) in unit tests.
  */
 require_once __DIR__ . '/../Refund/RefundTestSupport.php';
+require_once __DIR__ . '/../../Fixtures/CustomerThread.php';
 
 if (!class_exists('ModuleFrontController')) {
     class ModuleFrontController
@@ -62,6 +63,33 @@ if (!class_exists('Message')) {
         {
             self::$added[] = $this;
 
+            return true;
+        }
+    }
+}
+
+if (!class_exists('OrderHistory')) {
+    class OrderHistory
+    {
+        /** @var int[] States the code under test set, in order. */
+        public static $changes = [];
+
+        public $id_order;
+        public $date_add;
+        public $date_upd;
+
+        public function changeIdOrderState($newOrderState, $idOrder, $useExistingPayment = false)
+        {
+            self::$changes[] = (int) $newOrderState;
+        }
+
+        public function addWithemail($autodate = true)
+        {
+            return true;
+        }
+
+        public function add($autodate = true)
+        {
             return true;
         }
     }

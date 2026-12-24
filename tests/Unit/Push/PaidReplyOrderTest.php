@@ -17,6 +17,8 @@
 
 namespace Buckaroo\PrestaShop\Tests\Unit\Push;
 
+use Buckaroo\PrestaShop\Src\Push\OrderStateTransition;
+use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/ReplyCheckTestSupport.php';
@@ -35,7 +37,7 @@ final class PaidReplyOrderTest extends TestCase
 
     protected function setUp(): void
     {
-        \Message::$added = [];
+        \CustomerThread::reset();
         \OrderPayment::$saved = 0;
         \OrderPayment::$byReference = [];
         \Order::$byReference = [];
@@ -48,6 +50,8 @@ final class PaidReplyOrderTest extends TestCase
         ];
         \Db::reset();
         \Db::$namedLocksFree = true;
+        \Db::$heldLocks = 0;
+        \OrderHistory::$changes = [];
         $this->giftcardCodes = \Db::$giftcards;
         \Db::$giftcards = [];
     }
@@ -63,7 +67,7 @@ final class PaidReplyOrderTest extends TestCase
         $order = $this->awaitingOrder();
 
         $this->assertFalse($this->controller()->pushMayChange($order, self::PAID, $this->paidReply('10.00', 'EUR')));
-        $this->assertStringContainsString('its amount does not match the order', \Message::$added[0]->message);
+        $this->assertStringContainsString('its amount does not match the order', \CustomerMessage::$added[0]->message);
     }
 
     public function testPaidPushInAnotherCurrencyMayNotChangeTheOrder(): void
@@ -71,13 +75,13 @@ final class PaidReplyOrderTest extends TestCase
         $order = $this->awaitingOrder();
 
         $this->assertFalse($this->controller()->pushMayChange($order, self::PAID, $this->paidReply('28.80', 'USD')));
-        $this->assertStringContainsString('its currency does not match the order', \Message::$added[0]->message);
+        $this->assertStringContainsString('its currency does not match the order', \CustomerMessage::$added[0]->message);
     }
 
     public function testPaidPushOfTheOrderMayMarkItPaid(): void
     {
         $this->assertTrue($this->controller()->pushMayChange($this->awaitingOrder(), self::PAID, $this->paidReply('28.80', 'EUR')));
-        $this->assertSame([], \Message::$added);
+        $this->assertSame([], \CustomerMessage::$added);
     }
 
     public function testUnpaidPushIsNotCheckedForItsAmount(): void
@@ -85,7 +89,7 @@ final class PaidReplyOrderTest extends TestCase
         $cancel = $this->paidReply('0.00', 'EUR', false);
 
         $this->assertTrue($this->controller()->pushMayChange($this->awaitingOrder(), self::CANCELLED, $cancel));
-        $this->assertSame([], \Message::$added);
+        $this->assertSame([], \CustomerMessage::$added);
     }
 
     public function testGiftcardPartWithAnotherAmountThanAppliedIsRejected(): void
@@ -93,7 +97,7 @@ final class PaidReplyOrderTest extends TestCase
         $this->storeGiftcard('D3A1C0FFEE0000000000000000000001', 20.00, 'EUR');
 
         $this->assertFalse($this->controller()->partialMatches(326, $this->paidReply('25.00', 'EUR')));
-        $this->assertCount(1, \Message::$added);
+        $this->assertCount(1, \CustomerMessage::$added);
     }
 
     public function testGiftcardPartInAnotherCurrencyThanTheOrderIsRejected(): void
@@ -102,7 +106,7 @@ final class PaidReplyOrderTest extends TestCase
         $this->storeGiftcard('D3A1C0FFEE0000000000000000000001', 20.00, 'USD');
 
         $this->assertFalse($this->controller()->partialMatches(326, $this->paidReply('20.00', 'USD')));
-        $this->assertStringContainsString('its currency does not match the order', \Message::$added[0]->message);
+        $this->assertStringContainsString('its currency does not match the order', \CustomerMessage::$added[0]->message);
     }
 
     public function testGiftcardPartAsAppliedIsAccepted(): void
@@ -117,7 +121,7 @@ final class PaidReplyOrderTest extends TestCase
         $this->storeGiftcard('D3A1C0FFEE0000000000000000000001', 50.00, 'EUR');
 
         $this->assertTrue($this->controller()->partialMatches(326, $this->paidReply('30.00', 'EUR')));
-        $this->assertSame([], \Message::$added);
+        $this->assertSame([], \CustomerMessage::$added);
     }
 
     public function testConfirmedGiftcardMustMatchItsAmount(): void
@@ -125,7 +129,7 @@ final class PaidReplyOrderTest extends TestCase
         $this->storeGiftcard('D3A1C0FFEE0000000000000000000001', 20.00, 'EUR', 190);
 
         $this->assertFalse($this->controller()->partialMatches(326, $this->paidReply('15.00', 'EUR')));
-        $this->assertStringContainsString('its amount does not match the order', \Message::$added[0]->message);
+        $this->assertStringContainsString('its amount does not match the order', \CustomerMessage::$added[0]->message);
     }
 
     public function testOtherPartMayPayAtMostWhatIsOpen(): void
@@ -144,7 +148,7 @@ final class PaidReplyOrderTest extends TestCase
         \Db::$namedLocksFree = false;
 
         $this->assertFalse($this->controller()->markPaid(326, $this->paidReply('10.00', 'EUR')));
-        $this->assertSame([], \Message::$added);
+        $this->assertSame([], \CustomerMessage::$added);
     }
 
     public function testPaidReplyWithALowerAmountDoesNotCompleteTheOrder(): void
@@ -154,9 +158,9 @@ final class PaidReplyOrderTest extends TestCase
         $this->assertFalse($controller->markPaid(326, $this->paidReply('10.00', 'EUR')));
 
         $this->assertSame(0, \OrderPayment::$saved, 'no payment booked');
-        $this->assertCount(1, \Message::$added);
-        $this->assertTrue(\Message::$added[0]->private);
-        $this->assertStringContainsString('its amount does not match the order', \Message::$added[0]->message);
+        $this->assertCount(1, \CustomerMessage::$added);
+        $this->assertTrue((bool) \CustomerMessage::$added[0]->private);
+        $this->assertStringContainsString('its amount does not match the order', \CustomerMessage::$added[0]->message);
     }
 
     public function testPaidReplyInAnotherCurrencyDoesNotCompleteTheOrder(): void
@@ -166,8 +170,8 @@ final class PaidReplyOrderTest extends TestCase
         $this->assertFalse($controller->markPaid(326, $this->paidReply('28.80', 'USD')));
 
         $this->assertSame(0, \OrderPayment::$saved, 'no payment booked');
-        $this->assertCount(1, \Message::$added);
-        $this->assertStringContainsString('its currency does not match the order', \Message::$added[0]->message);
+        $this->assertCount(1, \CustomerMessage::$added);
+        $this->assertStringContainsString('its currency does not match the order', \CustomerMessage::$added[0]->message);
     }
 
     public function testTheSameRejectedReplyIsNotedOnce(): void
@@ -178,13 +182,13 @@ final class PaidReplyOrderTest extends TestCase
         $controller->markPaid(326, $reply);
         $controller->markPaid(326, $reply);
 
-        $this->assertCount(1, \Message::$added);
+        $this->assertCount(1, \CustomerMessage::$added);
     }
 
     public function testPaidReplyOfTheOrderTotalInTheOrderCurrencyMatches(): void
     {
         $this->assertTrue($this->controller()->matches(new \Order(326), $this->paidReply('28.80', 'EUR')));
-        $this->assertSame([], \Message::$added);
+        $this->assertSame([], \CustomerMessage::$added);
     }
 
     public function testPaidReplyOfACartSplitOverCarriersMatchesTheTotalOfItsOrders(): void
@@ -242,6 +246,72 @@ final class PaidReplyOrderTest extends TestCase
         $this->assertTrue($this->controller()->matches($order, $this->paidReply('28.80', 'EUR')));
         $this->assertTrue($this->controller()->matches($order, $this->paidReply('31.30', 'EUR')));
         $this->assertFalse($this->controller()->matches($order, $this->paidReply('30.00', 'EUR')));
+    }
+
+    public function testThePaidOrderClearsTheAmountDifferenceOfItsAttempt(): void
+    {
+        $attempt = $this->attemptWithDifference(326);
+
+        $this->controller()->clearMismatch($attempt, 326);
+
+        $this->assertFalse(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    public function testAnotherOrderLeavesTheAmountDifferenceOfTheAttempt(): void
+    {
+        $attempt = $this->attemptWithDifference(326);
+
+        $this->controller()->clearMismatch($attempt, 327);
+        $this->controller()->clearMismatch(null, 326);
+
+        $this->assertTrue(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    public function testThePaidChangeClearsTheAmountDifferenceInItsOrderLock(): void
+    {
+        \Order::$loadedState = self::AWAITING;
+        $attempt = $this->attemptWithDifference(326);
+        $controller = $this->controller();
+
+        $this->assertTrue($controller->updatePending(326, self::PAID, $attempt));
+
+        $this->assertSame([self::PAID], \OrderHistory::$changes);
+        $this->assertSame([1], $controller->locksHeldAtClear, 'cleared before the order lock was released');
+        $this->assertFalse(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    public function testAnOrderThatIsNotChangedKeepsTheAmountDifference(): void
+    {
+        // Paid already (by the push): the return changes nothing and clears nothing.
+        \Order::$loadedState = self::PAID;
+        $attempt = $this->attemptWithDifference(326);
+        $controller = $this->controller();
+
+        $this->assertFalse($controller->updatePending(326, self::PAID, $attempt));
+
+        $this->assertSame([], $controller->locksHeldAtClear);
+        $this->assertTrue(RawPaymentAttemptRepository::hasAmountMismatch(
+            (new RawPaymentAttemptRepository())->findById((int) $attempt['id_bk_payment_attempt'])
+        ));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function attemptWithDifference(int $orderId): array
+    {
+        $attempts = new RawPaymentAttemptRepository();
+        $attempt = $attempts->start(55, 1, 'ideal', 'iDEAL', 'EUR');
+        $this->assertNotNull($attempt);
+        $attempts->markPaid((int) $attempt['id_bk_payment_attempt'], $orderId, 'D3A1C0FFEE0000000000000000000001', true);
+
+        return $attempt;
     }
 
     private function awaitingOrder(): \Order
@@ -306,6 +376,27 @@ final class PaidReplyOrderTest extends TestCase
             public function partialMatches(int $orderId, $response): bool
             {
                 return $this->partialPaymentMatches($response, $orderId);
+            }
+
+            /** @var int[] Named locks held each time the amount difference was cleared. */
+            public $locksHeldAtClear = [];
+
+            public function clearMismatch(?array $attempt, int $orderId): void
+            {
+                $this->clearAttemptAmountMismatch($attempt, $orderId);
+            }
+
+            public function updatePending(int $orderId, int $newStatus, ?array $attempt): bool
+            {
+                return $this->updatePendingOrderStatus($orderId, $newStatus, false, OrderStateTransition::CHANNEL_RETURN, null, true, true, $attempt);
+            }
+
+            protected function clearAttemptAmountMismatch(?array $attempt, int $orderId): void
+            {
+                if ($attempt !== null) {
+                    $this->locksHeldAtClear[] = \Db::$heldLocks;
+                }
+                parent::clearAttemptAmountMismatch($attempt, $orderId);
             }
 
             public function matches(\Order $order, $response): bool
