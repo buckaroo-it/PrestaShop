@@ -207,6 +207,7 @@ class ReplyConfirmationTest extends TestCase
             'brq_statusmessage' => 'Transaction successfully processed',
             'brq_test' => 'false',
             'brq_transactions' => self::KEY,
+            'brq_websitekey' => self::WEBSITE_KEY,
         ], $fields), static function ($value): bool {
             return $value !== null;
         });

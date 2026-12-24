@@ -270,6 +270,7 @@ class PushPayloadTest extends TestCase
     {
         $fields = [
             'brq_invoicenumber' => 'ABCDEF&#95;42',
+            'brq_websitekey' => JsonPushFixtures::WEBSITE_KEY,
             'brq_statuscode' => '190',
             'brq_statusmessage' => 'Paid &amp; confirmed',
             'brq_transactions' => '5340604668D74435AA344E1428ED1292',
@@ -290,7 +291,7 @@ class PushPayloadTest extends TestCase
 
     public function testFormFieldsWithoutEntitiesAreReadUnchanged(): void
     {
-        $fields = ['brq_invoicenumber' => 'ABCDEF_42', 'brq_statuscode' => '190'];
+        $fields = ['brq_invoicenumber' => 'ABCDEF_42', 'brq_statuscode' => '190', 'brq_websitekey' => JsonPushFixtures::WEBSITE_KEY];
         $fields['brq_signature'] = $this->signForm($fields);
 
         $payload = PushPayload::fromForm($fields);
@@ -301,7 +302,7 @@ class PushPayloadTest extends TestCase
 
     public function testCartIdIsTakenFromTheCheckedInvoice(): void
     {
-        $fields = ['brq_invoicenumber' => 'ABCDEF_4&#50;', 'brq_statuscode' => '190'];
+        $fields = ['brq_invoicenumber' => 'ABCDEF_4&#50;', 'brq_statuscode' => '190', 'brq_websitekey' => JsonPushFixtures::WEBSITE_KEY];
         $fields['brq_signature'] = $this->signForm($fields);
 
         $payload = PushPayload::fromForm($fields);
