@@ -115,6 +115,20 @@ final class RawPaymentAttemptRepositoryTest extends TestCase
         self::assertFalse(RawPaymentAttemptRepository::hasAmountMismatch(null));
     }
 
+    public function testTheMismatchIsClearedOnceAPaidReplyMarkedTheOrderPaid(): void
+    {
+        $repository = new RawPaymentAttemptRepository();
+        $repository->start(34, 1, 'ideal', 'iDEAL', 'EUR');
+        $repository->markPaid(1, 77, 'KEY1', true);
+
+        self::assertTrue($repository->clearAmountMismatch(1));
+
+        $attempt = $repository->findById(1);
+        self::assertFalse(RawPaymentAttemptRepository::hasAmountMismatch($attempt));
+        self::assertSame(RawPaymentAttemptRepository::STATUS_PAID, $attempt['status']);
+        self::assertSame(77, (int) $attempt['id_order']);
+    }
+
     public function testFailedAttemptsKeepTheirTransactionKey(): void
     {
         $repository = new RawPaymentAttemptRepository();

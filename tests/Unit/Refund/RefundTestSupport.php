@@ -85,6 +85,8 @@ if (!class_exists('Order')) {
         public $id_cart = 55;
         public $id_currency = 1;
         public $id_customer = 28;
+        public $id_shop = 1;
+        public $id_lang = 1;
         public $reference = 'GGADEYTRM';
         public $total_paid = 28.80;
         public $module = 'buckaroo3';
@@ -135,6 +137,14 @@ if (!class_exists('Order')) {
             return $order;
         }
 
+        /** @var int Order id returned by getIdByCartId() (0: the cart has no order). */
+        public static $idByCart = 0;
+
+        public static function getIdByCartId($cartId)
+        {
+            return self::$idByCart;
+        }
+
         /** @var Order[] Orders returned by getByReference(). */
         public static $byReference = [];
 
@@ -146,6 +156,11 @@ if (!class_exists('Order')) {
         public function getCurrentState()
         {
             return $this->current_state;
+        }
+
+        public function hasInvoice()
+        {
+            return false;
         }
     }
 }

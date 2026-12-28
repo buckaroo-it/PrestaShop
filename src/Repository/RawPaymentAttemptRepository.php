@@ -197,7 +197,7 @@ class RawPaymentAttemptRepository
 
     /**
      * @param bool $amountMismatch the paid amount did not match the order total; the
-     *                             order stays on "Payment error" and is never marked paid
+     *                             order stays awaiting payment until a paid reply matches it
      */
     public function markPaid(int $id, int $orderId, string $transactionKey = '', bool $amountMismatch = false): bool
     {
@@ -210,6 +210,15 @@ class RawPaymentAttemptRepository
         }
 
         return $this->updateFields($id, $fields);
+    }
+
+    /**
+     * A paid push of the attempt passed the currency and amount check and marked the order
+     * paid (BTI-1718): later pushes of the attempt are handled again.
+     */
+    public function clearAmountMismatch(int $id): bool
+    {
+        return $this->updateFields($id, ['amount_mismatch' => 0]);
     }
 
     /**

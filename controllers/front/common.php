@@ -31,6 +31,7 @@ use Buckaroo\PrestaShop\Src\Service\BuckarooGroupTransactionService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentService;
 use Buckaroo\PrestaShop\Src\Service\BuckarooPaymentStatus;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPaymentService;
+use Buckaroo\PrestaShop\Src\Service\OrderNote;
 use PrestaShop\PrestaShop\Core\Localization\Exception\LocalizationException;
 
 if (!defined('_PS_VERSION_')) {
@@ -574,6 +575,8 @@ class BuckarooCommonController extends ModuleFrontController
      * @param array{0:string,1:int,2:string}|null $claim reply to claim first (see replyClaim()); null when the caller holds it
      * @param bool $paidReply the reply reports a final paid status (190)
      * @param bool $notifyCustomer false: record the state without the customer email of that state
+     * @param array<string, mixed>|null $attempt payment attempt of the reply (order after payment): a
+     *                                           paid change clears its amount difference (BTI-1718)
      *
      * @throws PushInProgressException on the push channel while another request holds the claim
      */
@@ -584,7 +587,8 @@ class BuckarooCommonController extends ModuleFrontController
         string $channel = OrderStateTransition::CHANNEL_RETURN,
         ?array $claim = null,
         bool $paidReply = true,
-        bool $notifyCustomer = true
+        bool $notifyCustomer = true,
+        ?array $attempt = null
     ): bool {
         // Replies of other transactions of this order wait until this change is done.
         $lock = new OrderStateLock();
@@ -598,6 +602,11 @@ class BuckarooCommonController extends ModuleFrontController
 
         try {
             $changed = $this->changePendingOrderState($orderId, $newStatusCode, $sendEmail, $channel, $claim, $paidReply, $notifyCustomer);
+            // In the lock section that marked the order paid, so no other reply of the order
+            // runs between the paid change and the clear.
+            if ($changed && $paidReply) {
+                $this->clearAttemptAmountMismatch($attempt, $orderId);
+            }
         } finally {
             $lock->release($orderId);
         }
@@ -803,12 +812,17 @@ class BuckarooCommonController extends ModuleFrontController
         $this->prepareOrderPaymentsBeforePaidStatus($orderId, $response);
 
         $newStatus = (int) Buckaroo3::resolveStatusCode(BuckarooAbstract::BUCKAROO_SUCCESS, $orderId);
+        // BTI-1718: this reply passed the currency and amount check; once it marks the order
+        // paid, the amount difference of its attempt is cleared under the same order lock.
         $updated = $this->updatePendingOrderStatus(
             $orderId,
             $newStatus,
             false,
             OrderStateTransition::CHANNEL_RETURN,
-            $this->replyClaim($response, PushClaimRepository::TYPE_PAYMENT)
+            $this->replyClaim($response, PushClaimRepository::TYPE_PAYMENT),
+            true,
+            true,
+            $this->findPaymentAttempt($response)
         );
 
         if (!$updated) {
@@ -816,6 +830,33 @@ class BuckarooCommonController extends ModuleFrontController
         }
 
         return $updated;
+    }
+
+    /**
+     * An earlier paid reply of the attempt did not match the order total (BTI-1718); a later
+     * paid reply passed the currency and amount check and marked the order paid. Clear the
+     * difference, so later pushes of the attempt (refund, chargeback) are handled again.
+     * Called under the order lock, only after the reply marked the order paid.
+     *
+     * @param array<string, mixed>|null $attempt
+     */
+    protected function clearAttemptAmountMismatch(?array $attempt, int $orderId): void
+    {
+        if ($attempt === null || $orderId <= 0) {
+            return;
+        }
+
+        $attempts = new RawPaymentAttemptRepository();
+        // Re-read the row: the one the caller loaded may predate the order.
+        $current = $attempts->findById((int) $attempt['id_bk_payment_attempt']);
+        if ($current === null
+            || (int) $current['id_order'] !== $orderId
+            || !RawPaymentAttemptRepository::hasAmountMismatch($current)
+        ) {
+            return;
+        }
+
+        $attempts->clearAmountMismatch((int) $current['id_bk_payment_attempt']);
     }
 
     /**
@@ -1022,18 +1063,7 @@ class BuckarooCommonController extends ModuleFrontController
             $result === PaidAmountCheck::CURRENCY_MISMATCH ? 'currency' : 'amount'
         );
 
-        // The push, the customer return and a reload of it report the same reply: note it once.
-        foreach (Message::getMessagesByOrderId((int) $order->id, true) as $existing) {
-            if ((string) ($existing['message'] ?? '') === $note) {
-                return false;
-            }
-        }
-
-        $message = new Message();
-        $message->id_order = (int) $order->id;
-        $message->private = true;
-        $message->message = $note;
-        $message->add();
+        (new OrderNote())->addOnce($order, $note);
 
         return false;
     }
