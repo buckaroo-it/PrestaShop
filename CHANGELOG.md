@@ -5,6 +5,7 @@ All notable changes to the Buckaroo PrestaShop module are documented in this fil
 ## Unreleased
 
 ### Added
+- BTI-2371 Support for PrestaShop 9.2.2 on PHP 8.4 and 8.5; both are now part of the automated checks. On PrestaShop 9, update to 9.2.2 or later. If debug mode was ever enabled on a shop that is reachable from the internet, follow the PrestaShop 9.2.2 release notes and also generate a new Secret key in the Buckaroo Plaza and enter it in the module configuration.
 - Support for JSON push messages (#267). Pushes sent as JSON are validated with the HMAC Authorization header and handled like form pushes: payments, refunds, gift card partial payments, Klarna reservations and iDIN.
 - Log level setting under Settings > Logging (Error, Warning, Info, Debug; default Warning) (#269). The Buckaroo logs only contain entries at or above the chosen level. New installations and upgraded shops start at Warning (upgrade script 5.5.0).
 
@@ -18,6 +19,7 @@ All notable changes to the Buckaroo PrestaShop module are documented in this fil
 - BTI-1725 Buckaroo log entries are more compact: they hold identifiers (cart, order, invoice, transaction) and status values, and objects and exceptions are written as a short summary instead of in full. Daily log files are kept for 30 days and a log file stops growing at 10 MB; the 5.5.0 upgrade removes the daily files that are older.
 
 ### Fixed
+- BTI-2371 The payment fee and its tax are rounded the same way on every PHP version. On PHP 8.4 and later an amount that falls exactly on half a cent (for example 6% tax on a 2.75 fee) was rounded down instead of up.
 - BTI-1718 Buckaroo notes about a paid amount or currency that differs from the order, and the notes of an order created after payment, are shown in the messages of the order page as private messages. An order created after payment whose paid amount differs from the order total stays awaiting payment instead of moving to "Payment error", and a later paid push or customer return of that payment with the order total marks it paid.
 - BTI-2268 When the push and the customer return of one payment arrive at the same time (#384), the order is marked paid once and the payment is booked once, with one invoice that holds all products. The push, the customer return and the payment response book a payment only while they hold the order lock, and a Buckaroo transaction key is booked on one order payment only. This applies to every payment method, with the order created before or after the payment.
 - Payment service errors (template and JSON decode errors) and refund push fallback failures were written as Info entries; they are logged as Errors now, so they also appear at the default Warning level.

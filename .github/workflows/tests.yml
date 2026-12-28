@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['7.4', '8.1', '8.3']
+        php: ['7.4', '8.1', '8.3', '8.4', '8.5']
 
     steps:
       - name: Checkout code
@@ -161,15 +161,17 @@ jobs:
           retention-days: 14
 
   phpstan:
-    name: PHPStan (PrestaShop ${{ matrix.presta.version }})
+    name: PHPStan (PrestaShop ${{ matrix.presta.version }}, PHP ${{ matrix.presta.php }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         presta:
-          - { version: '1.7.8.11', image: 'prestashop/prestashop:1.7.8.11-7.4-apache' }
-          - { version: '8.2.3', image: 'prestashop/prestashop:8.2.3-8.1-apache' }
-          - { version: '9.2.0', image: 'prestashop/prestashop:9.2.0-6.0-classic-8.2-apache' }
+          - { version: '1.7.8.11', php: '7.4', image: 'prestashop/prestashop:1.7.8.11-7.4-apache' }
+          - { version: '8.2.3', php: '8.1', image: 'prestashop/prestashop:8.2.3-8.1-apache' }
+          - { version: '9.2.0', php: '8.2', image: 'prestashop/prestashop:9.2.0-6.0-classic-8.2-apache' }
+          - { version: '9.2.2', php: '8.4', image: 'prestashop/prestashop:9.2.2-7.0-classic-8.4-apache' }
+          - { version: '9.2.2', php: '8.5', image: 'prestashop/prestashop:9.2.2-7.0-classic-8.5-apache' }
 
     steps:
       - name: Checkout code
