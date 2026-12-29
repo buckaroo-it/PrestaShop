@@ -27,6 +27,7 @@ use Buckaroo\PrestaShop\Src\Service\CartOrderLock;
 use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
 use Buckaroo\PrestaShop\Src\Service\OrderAfterPayment;
 use Buckaroo\PrestaShop\Src\Service\PaidCartGuard;
+use Buckaroo\PrestaShop\Src\Service\ReturnSession;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
 use Buckaroo\Transaction\Response\TransactionResponse;
 
@@ -484,6 +485,9 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             }
             $this->setCheckoutProperties();
             $this->setCheckoutUrls();
+            if (!$this->checkout->isVerifyRequired()) {
+                $this->checkout->returnToken = (new ReturnSession($this->context->cookie))->start((int) $cart->id);
+            }
         } catch (Exception $e) {
             $this->logger->logError('Set checkout info: ', $e->getMessage());
             $this->displayError(null, $e->getMessage());
@@ -671,6 +675,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
         // response is booked only for the currency and amount of the order (BTI-1718).
         $paidReply = $response->isPaid() && $this->replyMatchesOrderUnderLock($response, new Order((int) $id_order)) ? $response : null;
         $this->prepareOrderPaymentsBeforePaidStatus((int) $id_order, $paidReply);
+        (new ReturnSession($this->context->cookie))->finish((int) $cartId);
         $this->clearGiftcardCookies();
 
         Tools::redirect($this->context->link->getPageLink('order-confirmation', true, null, [
@@ -714,20 +719,14 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             $attempts->markPending($attemptId, $transactionKey);
             $this->freezePaidCart($cartId);
             $this->clearGiftcardCookies();
-            Tools::redirect($this->context->link->getModuleLink('buckaroo3', 'userreturn', [
-                'bk_state' => (new ReturnStateSigner(_COOKIE_KEY_))->sign($cartId, ReturnStateSigner::OUTCOME_PENDING),
-            ], true));
-            exit;
+            $this->redirectToPending($cartId);
         }
 
         $result = $this->createOrderForAttempt($this->attempt, $this->checkout->getAmountDebit(), $transactionKey);
         if ($result === null) {
             // The payment succeeded; the push creates the order when it arrives.
             $this->freezePaidCart($cartId);
-            Tools::redirect($this->context->link->getModuleLink('buckaroo3', 'userreturn', [
-                'bk_state' => (new ReturnStateSigner(_COOKIE_KEY_))->sign($cartId, ReturnStateSigner::OUTCOME_PENDING),
-            ], true));
-            exit;
+            $this->redirectToPending($cartId);
         }
 
         $id_order = (int) $result['id_order'];
@@ -753,6 +752,7 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             // This payment is not booked on the order (BTI-1718).
             $this->prepareOrderPaymentsBeforePaidStatus($id_order);
         }
+        (new ReturnSession($this->context->cookie))->finish((int) $cartId);
         $this->clearGiftcardCookies();
 
         Tools::redirect($this->context->link->getPageLink('order-confirmation', true, null, [
@@ -763,6 +763,14 @@ class Buckaroo3RequestModuleFrontController extends BuckarooCommonController
             'success' => 'true',
             'response_received' => $response->payment_method,
         ]));
+    }
+
+    private function redirectToPending(int $cartId): void
+    {
+        Tools::redirect($this->context->link->getModuleLink('buckaroo3', 'userreturn', [
+            'bk_state' => (new ReturnStateSigner(_COOKIE_KEY_))->sign($cartId, ReturnStateSigner::OUTCOME_PENDING, '', $this->checkout->returnToken),
+        ], true));
+        exit;
     }
 
     /**

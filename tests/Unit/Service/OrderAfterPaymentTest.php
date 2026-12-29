@@ -97,8 +97,8 @@ final class OrderAfterPaymentTest extends TestCase
         $signer = new ReturnStateSigner('secret');
 
         self::assertSame(
-            ['cartId' => 34, 'outcome' => 'pending', 'message' => ''],
-            $signer->verify($signer->sign(34, ReturnStateSigner::OUTCOME_PENDING))
+            ['cartId' => 34, 'outcome' => 'pending', 'message' => '', 'token' => 'abc'],
+            $signer->verify($signer->sign(34, ReturnStateSigner::OUTCOME_PENDING, '', 'abc'))
         );
     }
 }

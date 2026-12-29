@@ -225,3 +225,4 @@ $_MODULE['<{buckaroo3}prestashop>adminrefundcontroller_12219d61006d98c53f6230c71
 $_MODULE['<{buckaroo3}prestashop>adminrefundcontroller_afe2a36d9e02231502d7d95633a3cc3b'] = 'Het terug te betalen bedrag mag niet hoger zijn dan het maximaal terug te betalen bedrag van %s.';
 $_MODULE['<{buckaroo3}prestashop>adminrefundcontroller_49d5e71c04a01c40fb89ac3d3570513c'] = 'Voer een geldig terug te betalen bedrag groter dan 0 in, met maximaal twee decimalen.';
 $_MODULE['<{buckaroo3}prestashop>refund-hook_afe2a36d9e02231502d7d95633a3cc3b'] = 'Het terug te betalen bedrag mag niet hoger zijn dan het maximaal terug te betalen bedrag van %s.';
+$_MODULE['<{buckaroo3}prestashop>userreturn_97951006a8439193f8dda5a1f2b5f546'] = 'Bedankt. Wij hebben uw betaalgegevens ontvangen. U ontvangt een e-mail met de status van uw bestelling.';

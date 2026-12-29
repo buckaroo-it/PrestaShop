@@ -115,6 +115,8 @@ abstract class Checkout
     public $moduleVersion;
     public $returnUrl;
     public $pushUrl;
+    /** @var string token of the session that starts the payment (ReturnSession) */
+    public $returnToken = '';
 
     /** @var Buckaroo3 */
     public $module;
@@ -236,6 +238,7 @@ abstract class Checkout
         $this->payment_request->moduleVersion = $this->moduleVersion;
         $this->payment_request->returnUrl = $this->returnUrl;
         $this->payment_request->pushUrl = $this->pushUrl;
+        $this->payment_request->returnToken = $this->returnToken;
     }
 
     /**

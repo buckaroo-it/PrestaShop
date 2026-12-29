@@ -85,3 +85,4 @@ $_MODULE['<{buckaroo3}prestashop>expresscheckoutservice_092631abc4f7b157f0857aec
 $_MODULE['<{buckaroo3}prestashop>expresscheckoutservice_925b76d1049649c9829688b9847b57c4'] = 'Veuillez saisir un code postal valide dans %s.';
 $_MODULE['<{buckaroo3}prestashop>expresscheckoutservice_f171d1706ffa1f5ed63afb027f729c27'] = 'Nous n’avons pas pu enregistrer votre adresse. Veuillez réessayer.';
 $_MODULE['<{buckaroo3}prestashop>expresscheckoutservice_f04f000f8861cdb34519bdc6d1e93108'] = 'Nous ne livrons pas dans ce pays. Veuillez choisir une autre adresse.';
+$_MODULE['<{buckaroo3}prestashop>userreturn_97951006a8439193f8dda5a1f2b5f546'] = 'Merci. Nous avons bien reçu les informations de votre paiement. Vous recevrez un e-mail avec le statut de votre commande.';

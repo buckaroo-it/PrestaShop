@@ -21,6 +21,7 @@ include_once __DIR__ . '/common.php';
 use Buckaroo\PrestaShop\Src\Push\CreditReply;
 use Buckaroo\PrestaShop\Src\Repository\RawPaymentAttemptRepository;
 use Buckaroo\PrestaShop\Src\Service\CheckoutErrorNotice;
+use Buckaroo\PrestaShop\Src\Service\ReturnSession;
 use Buckaroo\PrestaShop\Src\Service\ReturnStateSigner;
 
 if (!defined('_PS_VERSION_')) {
@@ -45,6 +46,9 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
      * @var bool
      */
     private $withoutSession = false;
+
+    /** @var string token of the returned payment, compared with the one in the session (BTI-1721) */
+    private $returnToken = '';
 
     public function __construct()
     {
@@ -120,6 +124,9 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
     private function handleReturn($response): void
     {
         if ($response->isValid()) {
+            $token = $response->getPushValue(ReturnSession::REPLY_FIELD);
+            $this->returnToken = is_string($token) ? $token : '';
+
             // A refund reply never completes an order (BTI-1720). Refunds started before
             // 5.5.0 still send their pushes here: handle them like the push controller does.
             if (CreditReply::matches($response->brq_relatedtransaction_refund, $response->amount_credit)) {
@@ -246,7 +253,9 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             $this->markOrderPaidAfterSuccessfulReturn((int) $result['id_order'], $response);
         }
 
-        $this->finishSuccess($cartId);
+        // Creating the order put its cart and customer in the context of this request.
+        // Finish in a new request, which has the cart and customer of the session.
+        $this->redirectWithState($cartId, ReturnStateSigner::OUTCOME_SUCCESS);
     }
 
     private function redirectToPending(int $cartId, int $try = 0): void
@@ -257,7 +266,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
     private function getPendingUrl(int $cartId, int $try): string
     {
-        $params = [self::STATE_PARAMETER => $this->getStateSigner()->sign($cartId, ReturnStateSigner::OUTCOME_PENDING)];
+        $params = [self::STATE_PARAMETER => $this->getStateSigner()->sign($cartId, ReturnStateSigner::OUTCOME_PENDING, '', $this->returnToken)];
         if ($try > 0) {
             $params[self::PENDING_TRY_PARAMETER] = $try;
         }
@@ -273,6 +282,14 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
     {
         if ($cartId > 0 && (int) Order::getIdByCartId($cartId) > 0) {
             $this->finishSuccess($cartId);
+
+            return;
+        }
+
+        if (!$this->isReturnOfSession($cartId)) {
+            $this->showReceived($cartId);
+
+            return;
         }
 
         $attempt = (new RawPaymentAttemptRepository())->findLatestByCart($cartId);
@@ -280,17 +297,37 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             $this->finishFailure($cartId, $this->defaultErrorMessage());
         }
 
-        // The return controller skips the page setup; the pending page needs it (page.tpl).
-        parent::initContent();
-
         $try = max(0, (int) Tools::getValue(self::PENDING_TRY_PARAMETER));
         $refresh = $try < self::PENDING_MAX_REFRESHES;
 
-        $this->context->smarty->assign([
-            'buckaroo_pending_message' => $refresh
+        $this->showNotice(
+            $refresh
                 ? $this->module->l('Your payment is being processed. Your order is created as soon as the payment is confirmed.', 'userreturn')
                 : $this->module->l('We have not received the payment confirmation yet. You will receive an email as soon as your order is confirmed.', 'userreturn'),
-            'buckaroo_pending_refresh_url' => $refresh ? $this->getPendingUrl($cartId, $try + 1) : '',
+            $refresh ? $this->getPendingUrl($cartId, $try + 1) : ''
+        );
+    }
+
+    /**
+     * The payment was handled, but it was not started in this session: show a general
+     * message and leave the cart and the cookie of this session as they are.
+     */
+    private function showReceived(int $cartId): void
+    {
+        $this->logger->logInfo('Return outside the session of the payment; general message shown', ['cartId' => $cartId]);
+        $this->showNotice(
+            $this->module->l('Thank you. We have received your payment details. You will receive an email with the status of your order.', 'userreturn')
+        );
+    }
+
+    private function showNotice(string $message, string $refreshUrl = ''): void
+    {
+        // The return controller skips the page setup; the notice page needs it (page.tpl).
+        parent::initContent();
+
+        $this->context->smarty->assign([
+            'buckaroo_pending_message' => $message,
+            'buckaroo_pending_refresh_url' => $refreshUrl,
             'buckaroo_pending_refresh_seconds' => self::PENDING_REFRESH_SECONDS,
         ]);
         $this->setTemplate('module:buckaroo3/views/templates/front/payment-pending.tpl');
@@ -309,6 +346,8 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
             return;
         }
+
+        $this->returnToken = $data['token'];
 
         if ($data['outcome'] === ReturnStateSigner::OUTCOME_SUCCESS) {
             $this->finishSuccess($data['cartId']);
@@ -334,6 +373,12 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             $this->redirectWithState($cartId, ReturnStateSigner::OUTCOME_SUCCESS);
         }
 
+        if (!$this->isReturnOfSession($cartId)) {
+            $this->showReceived($cartId);
+
+            return;
+        }
+
         $cart = new Cart($cartId);
         $customer = new Customer((int) $cart->id_customer);
         $id_order = $cartId > 0 ? (int) Order::getIdByCartId($cartId) : 0;
@@ -352,6 +397,7 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             exit;
         }
 
+        $this->getReturnSession()->finish($cartId);
         $this->clearGiftcardCookies();
 
         if (Validate::isLoadedObject($this->context->cart)) {
@@ -386,7 +432,12 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
             $this->redirectWithState($cartId, ReturnStateSigner::OUTCOME_FAILURE, $msg);
         }
 
-        $this->setCartCookie($cartId);
+        if ($this->isReturnOfSession($cartId)) {
+            $this->setCartCookie($cartId);
+            $this->getReturnSession()->finish($cartId);
+        } else {
+            $this->logger->logInfo('Return outside the session of the payment; cart not restored', ['cartId' => $cartId]);
+        }
 
         $cookie = new Cookie('ps');
         $cookie->__set('statusMessage', $msg);
@@ -396,13 +447,13 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
 
     private function redirectWithState(int $cartId, string $outcome, string $msg = ''): void
     {
-        $this->logger->logDebug('Return without session cookie; continuing with a signed state', [
+        $this->logger->logDebug('Continuing the return with a signed state', [
             'cartId' => $cartId,
             'outcome' => $outcome,
         ]);
 
         Tools::redirect($this->context->link->getModuleLink('buckaroo3', 'userreturn', [
-            self::STATE_PARAMETER => $this->getStateSigner()->sign($cartId, $outcome, $msg),
+            self::STATE_PARAMETER => $this->getStateSigner()->sign($cartId, $outcome, $msg, $this->returnToken),
         ], true));
         exit;
     }
@@ -410,6 +461,11 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
     private function getStateSigner(): ReturnStateSigner
     {
         return new ReturnStateSigner(_COOKIE_KEY_);
+    }
+
+    private function getReturnSession(): ReturnSession
+    {
+        return new ReturnSession($this->context->cookie);
     }
 
     private function defaultErrorMessage(): string
@@ -442,14 +498,6 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
         }
 
         $oldCart = new Cart($cartId);
-        if (!$this->cartBelongsToSession($oldCart)) {
-            $this->logger->logError('Cart does not belong to the current customer; cart not restored', [
-                'cartId' => $cartId,
-            ]);
-
-            return;
-        }
-
         $orderId = Order::getIdByCartId($cartId);
 
         if ($orderId) {
@@ -467,9 +515,16 @@ class Buckaroo3UserreturnModuleFrontController extends BuckarooCommonController
         }
     }
 
-    private function cartBelongsToSession(Cart $cart): bool
+    /**
+     * Whether this session started the payment of the cart, for the customer it still holds.
+     */
+    private function isReturnOfSession(int $cartId): bool
     {
-        $customerId = (int) $cart->id_customer;
+        if ($cartId <= 0 || !$this->getReturnSession()->matches($cartId, $this->returnToken)) {
+            return false;
+        }
+
+        $customerId = (int) (new Cart($cartId))->id_customer;
 
         return $customerId > 0 && $customerId === (int) $this->context->customer->id;
     }

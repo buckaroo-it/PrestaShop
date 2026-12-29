@@ -22,6 +22,7 @@ use Buckaroo\BuckarooClient;
 use Buckaroo\PrestaShop\Classes\Config;
 use Buckaroo\PrestaShop\Src\Context\ContextAwareTrait;
 use Buckaroo\PrestaShop\Src\Repository\RawTransactionModeRepository;
+use Buckaroo\PrestaShop\Src\Service\ReturnSession;
 use PrestaShop\Decimal\DecimalNumber;
 
 if (!defined('_PS_VERSION_')) {
@@ -42,6 +43,8 @@ abstract class PaymentMethod extends BuckarooAbstract
     public $OriginalTransactionKey;
     public $returnUrl;
     public $pushUrl;
+    /** @var string token of the session that starts the payment (ReturnSession) */
+    public $returnToken = '';
     public $platformName;
     public $platformVersion;
     public $moduleVersion;
@@ -118,6 +121,9 @@ abstract class PaymentMethod extends BuckarooAbstract
         }
 
         $this->payload = array_merge($basePayload, $this->payload);
+        if ($this->returnToken !== '') {
+            $this->payload['additionalParameters'][ReturnSession::PARAMETER] = $this->returnToken;
+        }
 
         $mode = $this->getGatewayMode();
         // Pushes and returns for this invoice must come from the same gateway.

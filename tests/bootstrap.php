@@ -104,6 +104,7 @@ if (!class_exists('Context')) {
         public $cart;
         public $customer;
         public $controller;
+        public $smarty;
 
         private static $instance;
 
@@ -222,6 +223,17 @@ if (!class_exists('Tools')) {
         public static function isSubmit($submit)
         {
             return isset($_POST[$submit]) || isset($_GET[$submit]);
+        }
+
+        /** @var string[] URLs the code under test redirected to. */
+        public static $redirects = [];
+
+        /** The core ends the request here; the stub ends the code under test with an exception. */
+        public static function redirect($url)
+        {
+            self::$redirects[] = (string) $url;
+
+            throw new RuntimeException('Redirect');
         }
     }
 }
@@ -458,6 +470,14 @@ if (!class_exists('Cookie')) {
         public function __unset($key)
         {
             unset($this->content[$key]);
+        }
+
+        /** @var bool false: the browser did not send the cookie. */
+        public $sent = true;
+
+        public function exists()
+        {
+            return $this->sent;
         }
 
         public function disallowWriting()

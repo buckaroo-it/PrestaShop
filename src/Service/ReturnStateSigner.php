@@ -62,7 +62,10 @@ final class ReturnStateSigner
         $this->clock = $clock ?: 'time';
     }
 
-    public function sign(int $cartId, string $outcome, string $message = ''): string
+    /**
+     * @param string $token the ReturnSession token of the payment, checked in the same-site request
+     */
+    public function sign(int $cartId, string $outcome, string $message = '', string $token = ''): string
     {
         if (!in_array($outcome, self::OUTCOMES, true)) {
             throw new \InvalidArgumentException('Unknown return outcome: ' . $outcome);
@@ -72,6 +75,7 @@ final class ReturnStateSigner
             'c' => $cartId,
             'o' => $outcome,
             'm' => $message,
+            't' => $token,
             'e' => (int) call_user_func($this->clock) + $this->ttl,
         ]));
 
@@ -79,7 +83,7 @@ final class ReturnStateSigner
     }
 
     /**
-     * @return array{cartId: int, outcome: string, message: string}|null null when the value is forged, malformed or expired
+     * @return array{cartId: int, outcome: string, message: string, token: string}|null null when the value is invalid or expired
      */
     public function verify(string $state): ?array
     {
@@ -111,6 +115,7 @@ final class ReturnStateSigner
             'cartId' => $data['c'],
             'outcome' => $data['o'],
             'message' => is_string($data['m'] ?? null) ? $data['m'] : '',
+            'token' => is_string($data['t'] ?? null) ? $data['t'] : '',
         ];
     }
 

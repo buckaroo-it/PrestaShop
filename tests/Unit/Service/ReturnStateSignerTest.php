@@ -36,12 +36,12 @@ final class ReturnStateSignerTest extends TestCase
         $signer = $this->signer('secret');
 
         self::assertSame(
-            ['cartId' => 42, 'outcome' => 'failure', 'message' => 'Payment cancelled'],
+            ['cartId' => 42, 'outcome' => 'failure', 'message' => 'Payment cancelled', 'token' => ''],
             $signer->verify($signer->sign(42, ReturnStateSigner::OUTCOME_FAILURE, 'Payment cancelled'))
         );
         self::assertSame(
-            ['cartId' => 7, 'outcome' => 'success', 'message' => ''],
-            $signer->verify($signer->sign(7, ReturnStateSigner::OUTCOME_SUCCESS))
+            ['cartId' => 7, 'outcome' => 'success', 'message' => '', 'token' => 'abc'],
+            $signer->verify($signer->sign(7, ReturnStateSigner::OUTCOME_SUCCESS, '', 'abc'))
         );
     }
 
