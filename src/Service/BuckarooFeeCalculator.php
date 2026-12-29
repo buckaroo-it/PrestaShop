@@ -55,7 +55,7 @@ class BuckarooFeeCalculator
                 return null;
             }
 
-            $fee = \Tools::ps_round($percentageBase, $precision) * ($percentage / 100);
+            $fee = (float) \Tools::ps_round($percentageBase, $precision) * ($percentage / 100);
         } else {
             $fee = (float) $configuredFee;
         }
@@ -64,8 +64,8 @@ class BuckarooFeeCalculator
             return null;
         }
 
-        $feeTaxExcl = (float) \Tools::ps_round($fee, $precision);
-        $feeTax = (float) \Tools::ps_round($feeTaxExcl * max(0.0, $taxRate), $precision);
+        $feeTaxExcl = self::round($fee, $precision);
+        $feeTax = self::round($feeTaxExcl * max(0.0, $taxRate), $precision);
         $feeTaxIncl = (float) \Tools::ps_round($feeTaxExcl + $feeTax, $precision);
 
         return [
@@ -89,6 +89,18 @@ class BuckarooFeeCalculator
         }
 
         return (float) \Tools::ps_round($total + $feeAmount, $precision);
+    }
+
+    /**
+     * Rounds a calculated amount to the shop precision. The amount is first rounded
+     * to a few more decimals so float noise from a multiplication (2.75 * 0.06 is
+     * 0.16499999999999998) cannot move it to the other side of a rounding boundary.
+     * Since PHP 8.4, round() no longer does this itself, so without it the result
+     * would depend on the PHP version.
+     */
+    private static function round(float $value, int $precision): float
+    {
+        return (float) \Tools::ps_round(round($value, $precision + 6), $precision);
     }
 
     public static function isPercentage($fee): bool

@@ -41,8 +41,11 @@ Card payments run through Hosted Fields, which keeps the card entry inside your 
 
 | Requirement | Supported versions |
 |---|---|
-| PrestaShop | 1.7.8 up to 9.2.x |
-| PHP | 8.0 or higher |
+| PrestaShop | 1.7.8 up to 9.2.x (tested up to 9.2.2) |
+| PHP | 8.0 or higher (tested up to 8.5) |
+
+> [!NOTE]
+> On PrestaShop 9, update to 9.2.2 or later. If debug mode was ever enabled on a shop that is reachable from the internet, follow the PrestaShop 9.2.2 release notes and also generate a new Secret key in the Buckaroo Plaza and enter it in the module configuration.
 
 You also need a Buckaroo account. Don't have one yet? [Request an account](https://www.buckaroo.nl/start).
 

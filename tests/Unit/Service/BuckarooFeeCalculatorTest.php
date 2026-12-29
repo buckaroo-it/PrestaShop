@@ -64,6 +64,7 @@ class BuckarooFeeCalculatorTest extends TestCase
             'VAT fraction exactly .005' => ['2.50', 0.21, 0.53, 3.03], // 0.525
             'VAT fraction exactly .005 (float noise)' => ['1.50', 0.21, 0.32, 1.82], // 0.315
             'VAT fraction above .005' => ['1.55', 0.21, 0.33, 1.88],   // 0.3255
+            'VAT fraction .005 below in float' => ['2.75', 0.06, 0.17, 2.92], // 0.16499999999999998
             'reduced rate' => ['0.05', 0.09, 0.0, 0.05],               // 0.0045
             'no VAT' => ['1.50', 0.0, 0.0, 1.5],
         ];
@@ -101,6 +102,15 @@ class BuckarooFeeCalculatorTest extends TestCase
         $this->assertSame(0.24, $fee['buckaroo_fee_tax']);
         $this->assertSame(1.4, $fee['buckaroo_fee_tax_incl']);
         $this->assertSame(59.29, BuckarooFeeCalculator::addToTotal(57.89, $fee, self::PRECISION));
+    }
+
+    public function testPercentageFeeOnHalfCentIsRoundedUp(): void
+    {
+        // 1.5% of 11.00 = 0.165, which is 0.16499999999999998 as a float
+        $fee = BuckarooFeeCalculator::calculate('1.5%', 11.0, 0.0, self::PRECISION);
+
+        $this->assertSame(0.17, $fee['buckaroo_fee_tax_excl']);
+        $this->assertSame(0.17, $fee['buckaroo_fee_tax_incl']);
     }
 
     public function testPercentageFeeAcceptsCommaDecimal(): void
